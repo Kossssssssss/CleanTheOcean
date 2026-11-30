@@ -5,7 +5,8 @@ const RADIUS = 60;
 const DEAD = 0.12;
 
 /**
- * Телефон: плаваючий джойстик (один палець), огляд — другий палець.
+ * Телефон: ліва половина екрана — джойстик (завжди видно зліва посередині; торкнешся деінде зліва — переїде під палець),
+ * права половина — камера (тягни: поворот і нахил). Обидва пальці разом; короткий дотик по сміттю — підібрати.
  * ПК: плавання — WASD/стрілки, камера — мишка. Клік по грі захоплює курсор (pointer lock),
  * далі камера крутиться від руху миші, клік — по сміттю під прицілом. Esc повертає курсор.
  */
@@ -19,6 +20,16 @@ export class Input {
   private readonly base: HTMLDivElement;
   private readonly knob: HTMLDivElement;
   private readonly cross: HTMLDivElement;
+  private readonly lookPad: HTMLDivElement;
+  private readonly moveLabel: HTMLElement;
+  private readonly lookLabel: HTMLElement;
+  /** Де джойстик стоїть, коли його не чіпають. */
+  private homeX = 0;
+  private homeY = 0;
+  private lookDownX = 0;
+  private lookDownY = 0;
+  private lookDownT = 0;
+  private lookMoved = false;
   private readonly lockHint: HTMLDivElement;
   enabled = true;
   /** Чи можна зараз захопити курсор (не на паузі, не в діалозі). Ставить main.ts. */
@@ -50,12 +61,26 @@ export class Input {
     this.base.className = 'joy-base';
     this.knob = document.createElement('div');
     this.knob.className = 'joy-knob';
-    this.base.appendChild(this.knob);
+    this.moveLabel = document.createElement('small');
+    this.moveLabel.className = 'pad-label';
+    this.base.append(this.knob, this.moveLabel);
+    // Права половина: кружок-підказка, що тут крутиться камера
+    this.lookPad = document.createElement('div');
+    this.lookPad.className = 'look-pad';
+    this.lookPad.innerHTML = '<span>⟲ ⟳</span>';
+    this.lookLabel = document.createElement('small');
+    this.lookLabel.className = 'pad-label';
+    this.lookPad.append(this.lookLabel);
     this.cross = document.createElement('div');
     this.cross.className = 'crosshair';
     this.lockHint = document.createElement('div');
     this.lockHint.className = 'lock-hint';
-    overlay.append(this.base, this.cross, this.lockHint);
+    overlay.append(this.base, this.lookPad, this.cross, this.lockHint);
+    // На сенсорному екрані джойстик і кружок камери видно завжди — одразу ясно, що де
+    if (matchMedia('(pointer: coarse)').matches) {
+      this.base.classList.add('home');
+      this.lookPad.classList.add('home');
+    }
 
     addEventListener('keydown', (e) => this.keys.add(e.code));
     addEventListener('keyup', (e) => this.keys.delete(e.code));
@@ -100,24 +125,32 @@ export class Input {
         }
         return;
       }
-      // Другий палець — огляд (поворот і нахил камери)
-      if (this.pointerId !== null && this.lookId === null) {
+      // Права половина — камера (поворот і нахил)
+      if (p.x >= view.w / 2) {
+        if (this.lookId !== null) return;
         this.lookId = e.pointerId;
-        this.lookX = p.x;
-        this.lookY = p.y;
+        this.lookX = this.lookDownX = p.x;
+        this.lookY = this.lookDownY = p.y;
+        this.lookDownT = performance.now();
+        this.lookMoved = false;
+        this.lookPad.classList.add('on');
         target.setPointerCapture(e.pointerId);
         return;
       }
+      // Ліва половина — джойстик
       if (this.pointerId !== null) return;
       this.pointerId = e.pointerId;
-      this.ox = this.downX = p.x;
-      this.oy = this.downY = p.y;
+      this.downX = p.x;
+      this.downY = p.y;
       this.downT = performance.now();
       this.moved = false;
-      this.base.style.left = `${p.x}px`;
-      this.base.style.top = `${p.y}px`;
+      // Біля джойстика — він лишається на місці й одразу відхиляється; деінде зліва — переїжджає під палець
+      const near = Math.hypot(p.x - this.homeX, p.y - this.homeY) <= RADIUS * 1.2;
+      this.ox = near ? this.homeX : p.x;
+      this.oy = near ? this.homeY : p.y;
+      this.placeBase(this.ox, this.oy);
       this.base.classList.add('on');
-      this.knob.style.transform = 'translate(-50%, -50%)';
+      this.stick(p);
       target.setPointerCapture(e.pointerId);
     });
     target.addEventListener('pointermove', (e) => {
@@ -132,6 +165,7 @@ export class Input {
         this.lookDY += p.y - this.lookY;
         this.lookX = p.x;
         this.lookY = p.y;
+        if (Math.hypot(p.x - this.lookDownX, p.y - this.lookDownY) > 12) this.lookMoved = true;
         return;
       }
       if (e.pointerType === 'mouse') {
@@ -141,29 +175,16 @@ export class Input {
       }
       if (e.pointerId !== this.pointerId) return;
       if (Math.hypot(p.x - this.downX, p.y - this.downY) > 12) this.moved = true;
-      let dx = p.x - this.ox;
-      let dy = p.y - this.oy;
-      let len = Math.hypot(dx, dy);
-      if (len > RADIUS) {
-        // Основа тягнеться за пальцем: щоб розвернутись, не треба вести палець назад через увесь круг
-        dx = (dx / len) * RADIUS;
-        dy = (dy / len) * RADIUS;
-        len = RADIUS;
-        this.ox = p.x - dx;
-        this.oy = p.y - dy;
-        this.base.style.left = `${this.ox}px`;
-        this.base.style.top = `${this.oy}px`;
-      }
-      // Мертва зона в центрі (палець тремтить), далі — плавно до повної швидкості
-      const m = len / RADIUS;
-      const s = m < DEAD ? 0 : (m - DEAD) / (1 - DEAD) / Math.max(m, 1e-6);
-      this.jx = (dx / RADIUS) * s;
-      this.jy = (-dy / RADIUS) * s;
-      this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      this.stick(p);
     });
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.lookId) {
         this.lookId = null;
+        this.lookPad.classList.remove('on');
+        // Короткий дотик справа без перетягування — підібрати сміття
+        if (e.pointerType !== 'mouse' && e.type === 'pointerup' && !this.lookMoved && performance.now() - this.lookDownT < 400) {
+          this.onTap(this.lookDownX, this.lookDownY);
+        }
         return;
       }
       if (e.pointerType === 'mouse') {
@@ -182,9 +203,54 @@ export class Input {
       this.pointerId = null;
       this.jx = this.jy = 0;
       this.base.classList.remove('on');
+      this.placeBase(this.homeX, this.homeY);
+      this.knob.style.transform = 'translate(-50%, -50%)';
     };
     target.addEventListener('pointerup', end);
     target.addEventListener('pointercancel', end);
+  }
+
+  /** Джойстик за точкою пальця p (у координатах гри). */
+  private stick(p: { x: number; y: number }): void {
+    let dx = p.x - this.ox;
+    let dy = p.y - this.oy;
+    let len = Math.hypot(dx, dy);
+    if (len > RADIUS) {
+      // Основа тягнеться за пальцем: щоб розвернутись, не треба вести палець назад через увесь круг
+      dx = (dx / len) * RADIUS;
+      dy = (dy / len) * RADIUS;
+      len = RADIUS;
+      this.ox = p.x - dx;
+      this.oy = p.y - dy;
+      this.placeBase(this.ox, this.oy);
+    }
+    // Мертва зона в центрі (палець тремтить), далі — плавно до повної швидкості
+    const m = len / RADIUS;
+    const s = m < DEAD ? 0 : (m - DEAD) / (1 - DEAD) / Math.max(m, 1e-6);
+    this.jx = (dx / RADIUS) * s;
+    this.jy = (-dy / RADIUS) * s;
+    this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+
+  private placeBase(x: number, y: number): void {
+    this.base.style.left = `${x}px`;
+    this.base.style.top = `${y}px`;
+  }
+
+  /** Розставити джойстик (зліва посередині) і кружок камери (справа). Викликати на старті й на resize. */
+  layout(): void {
+    this.homeX = Math.min(170, Math.max(100, view.w * 0.14));
+    // Посередині висоти, але нижче кнопки автосітки (вона над джойстиком, див. style.css) і не впритул до низу
+    this.homeY = Math.min(Math.max(view.h * 0.5, 200), view.h - RADIUS - 16);
+    if (this.pointerId === null) this.placeBase(this.homeX, this.homeY);
+    this.lookPad.style.left = `${view.w - this.homeX}px`;
+    this.lookPad.style.top = `${this.homeY}px`;
+  }
+
+  /** Підписи під джойстиком і кружком камери. */
+  setLabels(move: string, look: string): void {
+    this.moveLabel.textContent = move;
+    this.lookLabel.textContent = look;
   }
 
   /** Курсор захоплено — камера йде за мишкою. */

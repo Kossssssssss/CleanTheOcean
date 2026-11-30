@@ -109,6 +109,7 @@ function start(): void {
   const bubbles = new Bubbles(scene);
   const salvage = new Salvage(scene, trash, bubbles);
   const input = new Input(renderer.domElement, app);
+  input.setLabels(L.padMove, L.padLook);
   const hud = new Hud(app);
 
   // Стрілка-підказка над водолазом
@@ -657,6 +658,7 @@ function start(): void {
 
   function resize(): void {
     updateView(app);
+    input.layout();
     camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
     renderer.setSize(view.w, view.h);
