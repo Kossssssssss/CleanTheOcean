@@ -748,6 +748,7 @@ function start(): void {
 
     const used = cargoUsed();
     const full = used >= stats.cargo;
+    diver.setBag(S.levels.cargo, used / stats.cargo);
     if (full && !fullWarned && !atBase && live) {
       fullWarned = true;
       hud.toast(L.bagFull, 2.5);

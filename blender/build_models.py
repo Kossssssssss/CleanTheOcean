@@ -752,16 +752,31 @@ def build_diver():
 
     sphere(18, 12, 0.5).scale(0.4, 0.86, 0.3).move(0, -0.05, 0).color(suit_col).obj("diver_torso", r, True)
     sphere(14, 10, 0.5).scale(0.36, 0.3, 0.27).move(0, 0.34, -0.02).color(black).obj("diver_hips", r, True)
-    for s in (-1, 1):
-        limb((s * 0.1, 0.38, -0.02), (s * 0.12, 0.75, -0.06), 0.08, 0.065).color(lambda f: suit if f.normal.z > 0.6 else black) \
-            .obj("diver_thigh", r, True)
-        sphere(8, 6, 0.065).move(s * 0.12, 0.75, -0.06).color(black).obj("diver_knee", r, True)
-        limb((s * 0.12, 0.75, -0.06), (s * 0.12, 1.04, -0.02), 0.062, 0.045).color(lambda f: suit if f.normal.z > 0.6 else black) \
-            .obj("diver_calf", r, True)
-        limb((s * 0.19, -0.36, 0.0), (s * 0.29, -0.6, -0.12), 0.06, 0.05).color(suit).obj("diver_uarm", r, True)
-        limb((s * 0.29, -0.6, -0.12), (s * 0.22, -0.82, -0.2), 0.05, 0.04).color(black).obj("diver_farm", r, True)
-        sphere(8, 6, 0.048).scale(1, 1.4, 0.8).move(s * 0.21, -0.87, -0.22).color(black).obj("diver_hand", r, True)
-    box(0.04, 0.06, 0.03).move(-0.24, -0.78, -0.17).color(M(0x2a2a2a, 0.3)).obj("diver_comp", r)
+
+    # Руки й ноги — окремі моделі з початком координат у суглобі, гра їх анімує (src/diver.ts).
+    # Плече (±0.19, −0.36, 0) → лікоть (±0.29, −0.6, −0.12) → зап'ястя (±0.22, −0.82, −0.2);
+    # стегно (±0.1, 0.38, −0.02) → коліно (±0.12, 0.75, −0.06) → щиколотка (±0.12, 1.04, −0.02), там кріпиться ласта.
+    def legcol(f):
+        return suit if f.normal.z > 0.6 else black
+
+    for s, side in ((-1, "l"), (1, "r")):
+        sh, el, wr = Vector((s * 0.19, -0.36, 0.0)), Vector((s * 0.29, -0.6, -0.12)), Vector((s * 0.22, -0.82, -0.2))
+        u = root(f"diver_uarm_{side}")
+        sphere(10, 8, 0.068).color(suit).obj("diver_shoulder", u, True)
+        limb((0, 0, 0), tuple(el - sh), 0.06, 0.05).color(suit).obj("diver_uarm", u, True)
+        fa = root(f"diver_farm_{side}")
+        sphere(8, 6, 0.052).color(black).obj("diver_elbow", fa, True)
+        limb((0, 0, 0), tuple(wr - el), 0.05, 0.04).color(black).obj("diver_farm", fa, True)
+        sphere(8, 6, 0.048).scale(1, 1.4, 0.8).move(*(Vector((s * 0.21, -0.87, -0.22)) - el)).color(black).obj("diver_hand", fa, True)
+        if s < 0:
+            box(0.04, 0.06, 0.03).move(*(Vector((-0.24, -0.78, -0.17)) - el)).color(M(0x2a2a2a, 0.3)).obj("diver_comp", fa)
+        hip, knee, ankle = Vector((s * 0.1, 0.38, -0.02)), Vector((s * 0.12, 0.75, -0.06)), Vector((s * 0.12, 1.04, -0.02))
+        lg = root(f"diver_leg_{side}")
+        sphere(10, 8, 0.078).color(black).obj("diver_hipj", lg, True)
+        limb((0, 0, 0), tuple(knee - hip), 0.08, 0.065).color(legcol).obj("diver_thigh", lg, True)
+        sphere(8, 6, 0.065).move(*(knee - hip)).color(black).obj("diver_knee", lg, True)
+        limb(tuple(knee - hip), tuple(ankle - hip), 0.062, 0.045).color(legcol).obj("diver_calf", lg, True)
+
     sphere(14, 10, 0.13).scale(1, 1.1, 1).move(0, -0.6, 0.06).color(black).obj("diver_head", r, True)
     box(0.22, 0.06, 0.11).move(0, -0.73, 0.04).color(black).obj("diver_maskf", r)
     box(0.18, 0.02, 0.08).move(0, -0.765, 0.04).color(glass).obj("diver_glass", r)
@@ -789,6 +804,70 @@ def build_diver():
     poly(blade, "xy", -0.02, 0.012).color(yel).obj("fin_blade", f)
     for s in (-1, 1):
         limb((s * 0.05, 0.12, -0.02), (s * 0.12, 0.6, -0.02), 0.012, 0.008, 5).color(rail).obj("fin_rail", f)
+
+
+# ---------------------------------------------------------------- сумка для сміття
+# Три моделі під рівні «Мішка» (0–2, 3–5, 6–8). Початок координат — карабін на поясі, сумка звисає вниз (−Z).
+# Низ, горловина й найбільший радіус дублюються в src/diver.ts (BAGS).
+# bag_fill — купка сміття всередині (основа в z=0, висота 1, діаметр ~1); гра масштабує її за заповненням.
+
+def build_bags():
+    steel, dark, yel = M(0xb9c2c8, 0.3, 0.8), M(0x1e262c, 0.6), M(0xf2d24a, 0.5)
+
+    def bag(name, prof, seg, net_col, wire, rim_col, rim_r):
+        r = root(name)
+        top_r, top_z = prof[-1]
+        lathe(prof, seg).color(net_col).obj(name + "_net", r, False, 0, wire)
+        torus(top_r, rim_r, seg * 2, 6).move(0, 0, top_z).color(rim_col).obj(name + "_rim", r, True)
+        torus(0.026, 0.006, 12, 4).rot("X", math.pi / 2).scale(1, 1, 1.5).move(0, 0, -0.035).color(steel).obj(name + "_clip", r)
+        for s in (-1, 1):
+            limb((0, 0, -0.07), (s * top_r * 0.92, 0, top_z), 0.007, 0.007, 5).color(dark).obj(name + "_strap", r)
+        return r
+
+    def shell(prof, seg, k=1.025):
+        return lathe([(rr * k, z) for rr, z in prof], seg).solidify(0.008)
+
+    def handles(r, name, top_r, top_z, col):
+        for s in (-1, 1):
+            torus(0.055, 0.008, 14, 4).rot("Y", math.pi / 2).move(0, s * top_r, top_z + 0.01).color(col).obj(name + "_handle", r)
+
+    # 1: маленька зелена сітка
+    bag("bag_1", [(0.0, -0.40), (0.07, -0.39), (0.12, -0.34), (0.14, -0.26), (0.135, -0.18), (0.11, -0.11), (0.08, -0.07)],
+        12, M(0x3fae6a, 0.6), 0.007, dark, 0.009)
+
+    # 2: більша помаранчева сітка з тканинним дном і манжетою
+    p2 = [(0.0, -0.55), (0.1, -0.54), (0.17, -0.48), (0.2, -0.38), (0.2, -0.26), (0.18, -0.16), (0.15, -0.1)]
+    r = bag("bag_2", p2, 14, M(0xff8a2a, 0.6), 0.008, dark, 0.013)
+    shell(p2[:4], 14).color(dark).obj("bag_2_bottom", r, True)
+    shell(p2[-2:], 14).color(dark).obj("bag_2_collar", r, True)
+    handles(r, "bag_2", 0.15, -0.1, dark)
+
+    # 3: велика синя сітка з жовтим каркасом, стрічками і світловідбивною смугою
+    p3 = [(0.0, -0.68), (0.12, -0.67), (0.22, -0.6), (0.26, -0.48), (0.26, -0.32), (0.24, -0.2), (0.2, -0.12)]
+    r = bag("bag_3", p3, 16, M(0x2f86d8, 0.6), 0.009, steel, 0.018)
+    shell(p3[:4], 16).color(yel).obj("bag_3_bottom", r, True)
+    shell(p3[-2:], 16).color(yel).obj("bag_3_collar", r, True)
+    shell([(0.26, -0.36), (0.26, -0.31)], 16).color(M(0xeef4f6, 0.2)).obj("bag_3_stripe", r, True)
+    for i in range(4):
+        a = TAU * i / 4 + TAU / 8
+        pts = [(math.cos(a) * (rr + 0.008), math.sin(a) * (rr + 0.008), z) for rr, z in p3[1:]]
+        for p, q in zip(pts, pts[1:]):
+            limb(p, q, 0.012, 0.012, 6).color(yel).obj("bag_3_band", r, True)
+    handles(r, "bag_3", 0.2, -0.12, steel)
+
+    # вміст: купка сміття
+    r = root("bag_fill")
+    rr = random.Random(71)
+    cols = [M(0x4fa3d9, 0.3), M(0xd84a3a, 0.4), M(0xe8e8e0, 0.5), M(0x4f9a5a, 0.4), M(0xf2c94c, 0.4), M(0x2a2a2a, 0.7), M(0x8fd0e8, 0.2)]
+    sphere(12, 8, 0.5).scale(0.82, 0.82, 0.92).move(0, 0, 0.47).color(M(0x5d6650, 0.8)).obj("fill_core", r, True)
+    for i in range(26):
+        z = rr.uniform(0.1, 0.88)
+        rad = math.sqrt(max(0.0, 1 - ((z - 0.47) / 0.47) ** 2)) * 0.4
+        a = rr.uniform(0, TAU)
+        kind = i % 3
+        p = cyl(8, 0.07, depth=0.26) if kind == 0 else box(0.2, 0.14, 0.05) if kind == 1 else ico(1, 0.09)
+        p.rot("X", rr.uniform(0, TAU)).rot("Z", rr.uniform(0, TAU)).move(math.cos(a) * rad, math.sin(a) * rad, z) \
+            .color(cols[i % len(cols)]).obj(f"fill_bit{i}", r, kind == 0)
 
 
 # ---------------------------------------------------------------- човен
@@ -1195,6 +1274,7 @@ build_sunfish()
 build_crab()
 build_jelly()
 build_diver()
+build_bags()
 build_boat()
 build_trash()
 build_flora()

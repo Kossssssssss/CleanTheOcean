@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WORLD, DOLPHIN, clamp } from './config';
-import { heightAt } from './world';
+import { heightAt, GroundRing } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
 
@@ -10,36 +10,77 @@ function wrapAngle(a: number): number {
   return a;
 }
 
+/** Сумка для сміття: модель на кожні 3 рівні «Мішка». Низ, горловина й радіус — див. build_bags() у blender/build_models.py. */
+const BAGS = [
+  { model: 'bag_1', bottom: -0.4, top: -0.07, r: 0.14 },
+  { model: 'bag_2', bottom: -0.55, top: -0.1, r: 0.2 },
+  { model: 'bag_3', bottom: -0.68, top: -0.12, r: 0.26 },
+];
+const BAG_TIER_LEVELS = 3;
+
+interface Limb {
+  upper: THREE.Group;
+  lower: THREE.Group;
+}
+
 /** Водолаз: плаває в площині XZ, сам тримає висоту над дном. */
 export class Diver {
   readonly group = new THREE.Group();
   readonly pos = this.group.position;
   readonly vel = new THREE.Vector3();
   private readonly body = new THREE.Group();
-  private readonly finL = new THREE.Group();
-  private readonly finR = new THREE.Group();
-  private readonly ring: THREE.Mesh;
+  /** [ліва, права] */
+  private readonly arms: Limb[] = [];
+  private readonly legs: Limb[] = [];
+  private readonly bag = new THREE.Group();
+  private readonly bagMesh: THREE.Mesh;
+  private readonly fill: THREE.Mesh;
+  private readonly ring = new GroundRing(64, 0x7ff0ff, 0.35);
   private yaw = 0;
   private t = 0;
+  private kickPhase = 0;
+  private strokePhase = 0;
+  private bagLevel = -1;
+  private bagTier = 0;
+  private bagFill = 0;
+  private fillShown = 0;
+  private bagPop = 0;
+  private bagTrail = 0;
+  private bagRoll = 0;
 
   constructor(scene: THREE.Scene) {
-    // Модель з Blender лежить уздовж +z (пливе «обличчям уперед»), ласти окремо — щоб махали
+    // Модель з Blender лежить уздовж +z (пливе «обличчям уперед»); руки, ноги й ласти — окремо, з початком у суглобі
     const mat = modelMaterial();
+    const part = (name: string, parent: THREE.Object3D, x: number, y: number, z: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.add(new THREE.Mesh(model(name), mat));
+      parent.add(g);
+      return g;
+    };
     this.body.add(new THREE.Mesh(model('diver_body'), mat));
-    for (const [side, fin] of [[-1, this.finL], [1, this.finR]] as const) {
-      fin.position.set(side * 0.12, -0.02, -1.04);
-      fin.add(new THREE.Mesh(model('diver_fin'), mat));
-      this.body.add(fin);
+    for (const s of [-1, 1]) {
+      const k = s < 0 ? 'l' : 'r';
+      const upper = part(`diver_uarm_${k}`, this.body, s * 0.19, 0, 0.36);
+      upper.rotation.order = 'YXZ'; // спершу опустити руку, потім розвести в бік
+      this.arms.push({ upper, lower: part(`diver_farm_${k}`, upper, s * 0.1, -0.12, 0.24) });
+      const leg = part(`diver_leg_${k}`, this.body, s * 0.1, -0.02, -0.38);
+      this.legs.push({ upper: leg, lower: part('diver_fin', leg, s * 0.02, 0, -0.66) });
     }
+
+    // Сумка на правому стегні, всередині видно купку зібраного сміття
+    this.bagMesh = new THREE.Mesh(model(BAGS[0].model), mat);
+    this.fill = new THREE.Mesh(model('bag_fill'), mat);
+    this.fill.visible = false;
+    this.bag.position.set(0.27, -0.1, -0.2);
+    this.bag.add(this.bagMesh, this.fill);
+    this.body.add(this.bag);
+
     this.group.add(this.body);
     scene.add(this.group);
 
     // Кільце на дні показує радіус сітки
-    this.ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.93, 1, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x7ff0ff, transparent: true, opacity: 0.35, depthWrite: false }),
-    );
-    scene.add(this.ring);
+    scene.add(this.ring.mesh);
   }
 
   /** Точка біля регулятора — звідси виходять бульбашки. */
@@ -54,11 +95,22 @@ export class Diver {
     this.vel.set(0, 0, 0);
   }
 
-  /** input.x — праворуч на екрані, input.y — від камери (углиб). */
   /** Поштовх (медуза відкидає водолаза). */
   push(x: number, z: number): void {
     this.vel.x += x;
     this.vel.z += z;
+  }
+
+  /** Рівень покращення «Мішок» і заповненість (0…1) — від них залежить вигляд сумки. */
+  setBag(level: number, fill: number): void {
+    if (level !== this.bagLevel) {
+      const tier = Math.min(BAGS.length - 1, Math.floor(level / BAG_TIER_LEVELS));
+      this.bagMesh.geometry = model(BAGS[tier].model);
+      if (this.bagLevel >= 0) this.bagPop = 1;
+      this.bagLevel = level;
+      this.bagTier = tier;
+    }
+    this.bagFill = clamp(fill, 0, 1);
   }
 
   /** `move` — бажаний напрям у світі (x, z), довжина ≤ 1. `tow` — точка, до якої пливемо автоматично (дельфін або клік по сміттю) зі швидкістю `autoSpeed`. */
@@ -96,9 +148,11 @@ export class Diver {
     this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * 4));
 
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    let turn = 0;
     if (sp > 0.3) {
       const target = Math.atan2(this.vel.x, this.vel.z);
-      this.yaw += wrapAngle(target - this.yaw) * (1 - Math.exp(-dt * 6));
+      turn = wrapAngle(target - this.yaw) * (1 - Math.exp(-dt * 6));
+      this.yaw += turn;
     }
     this.group.rotation.y = this.yaw;
 
@@ -106,13 +160,53 @@ export class Diver {
     this.body.position.y = Math.sin(this.t * 2) * 0.07;
     this.body.rotation.z = Math.sin(this.t * 1.3) * 0.05;
     this.body.rotation.x = 0.12 - kick * 0.12;
-    const f = Math.sin(this.t * (4 + kick * 7)) * (0.15 + 0.45 * kick);
-    this.finL.rotation.x = f;
-    this.finR.rotation.x = -f;
 
-    this.ring.position.set(this.pos.x, floor + 0.12, this.pos.z);
-    this.ring.visible = magnet > 0;
-    this.ring.scale.setScalar(Math.max(magnet, 0.01));
-    (this.ring.material as THREE.MeshBasicMaterial).color.set(boosted ? 0xffd166 : 0x7ff0ff);
+    // Ноги: поперемінний кроль від стегна, ласти запізнюються — «хлист».
+    // Фазу накопичуємо, а не рахуємо як t·частота: інакше зміна швидкості смикає ласти.
+    this.kickPhase += dt * (2.6 + 4.4 * kick);
+    const legA = 0.06 + 0.2 * kick;
+    const finA = 0.1 + 0.3 * kick;
+    for (let i = 0; i < 2; i++) {
+      const s = i ? -1 : 1;
+      this.legs[i].upper.rotation.x = s * legA * Math.sin(this.kickPhase);
+      this.legs[i].lower.rotation.x = s * finA * Math.sin(this.kickPhase - 1);
+    }
+
+    // Руки: брас — розвести в боки й назад, зігнути лікті, підтягнути й витягнути вперед; на місці — ледве гребуть
+    this.strokePhase += dt * (1.6 + 2.6 * kick);
+    const a = this.strokePhase;
+    const amp = 0.25 + 0.75 * kick;
+    const sweep = 0.5 - 0.5 * Math.cos(a);
+    const bend = 0.5 - 0.5 * Math.cos(a - 0.8);
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 1 : -1;
+      const arm = this.arms[i];
+      arm.upper.rotation.y = s * amp * 1.25 * sweep;
+      arm.upper.rotation.x = amp * 0.35 * Math.sin(a);
+      arm.lower.rotation.y = -s * amp * 1.2 * bend;
+      arm.lower.rotation.x = amp * 0.3 * bend;
+    }
+
+    // Сумка: росте з рівнем, на швидкості волочиться позаду, на поворотах відхиляється
+    const tier = BAGS[this.bagTier];
+    this.bagPop = Math.max(0, this.bagPop - dt * 2.5);
+    const grow = 1 + 0.1 * (Math.max(0, this.bagLevel) - this.bagTier * BAG_TIER_LEVELS);
+    this.bag.scale.setScalar(grow * (1 + 0.3 * Math.sin(this.bagPop * Math.PI)));
+    this.bagTrail += (Math.min(1, sp / 6) * 0.85 - this.bagTrail) * (1 - Math.exp(-dt * 2.5));
+    this.bagRoll += (clamp((-turn / Math.max(dt, 1e-3)) * 0.12, -0.4, 0.4) - this.bagRoll) * (1 - Math.exp(-dt * 3));
+    this.bag.rotation.x = this.bagTrail + Math.sin(this.t * 1.7) * 0.06;
+    this.bag.rotation.z = 0.22 + this.bagRoll + Math.sin(this.t * 1.2 + 1) * 0.05;
+    this.fillShown += (this.bagFill - this.fillShown) * (1 - Math.exp(-dt * 5));
+    const f = this.fillShown;
+    this.fill.visible = f > 0.02;
+    const w = tier.r * 2 * 0.82 * (0.45 + 0.55 * Math.sqrt(f));
+    this.fill.scale.set(w, Math.max(0.001, (tier.top - tier.bottom) * 0.85 * f), w);
+    this.fill.position.y = tier.bottom + 0.015;
+
+    this.ring.mesh.visible = magnet > 0;
+    if (magnet > 0) {
+      this.ring.place(this.pos.x, this.pos.z, magnet * 0.93, magnet);
+      this.ring.material.color.set(boosted ? 0xffd166 : 0x7ff0ff);
+    }
   }
 }

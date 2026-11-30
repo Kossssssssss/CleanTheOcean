@@ -43,6 +43,77 @@ export function heightAt(x: number, z: number): number {
   return h;
 }
 
+// ---------- рельєф, як його малює GPU ----------
+
+let floorGrid: { h: Float32Array; x0: number; z0: number; dx: number; dz: number; nx: number; nz: number } | null = null;
+
+/** Висота поверхні сітки дна (лінійно між вершинами, як на екрані), а не аналітичний heightAt. */
+export function floorAt(x: number, z: number): number {
+  const g = floorGrid;
+  if (!g) return heightAt(x, z);
+  const fx = clamp((x - g.x0) / g.dx, 0, g.nx - 1e-4);
+  const fz = clamp((z - g.z0) / g.dz, 0, g.nz - 1e-4);
+  const i = Math.floor(fx);
+  const j = Math.floor(fz);
+  const u = fx - i;
+  const v = fz - j;
+  const row = g.nx + 1;
+  const a = g.h[i + row * j];
+  const b = g.h[i + row * (j + 1)];
+  const c = g.h[i + 1 + row * (j + 1)];
+  const d = g.h[i + 1 + row * j];
+  // PlaneGeometry ділить клітинку діагоналлю b–d
+  return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v);
+}
+
+/** Кільце-позначка, що лягає на рельєф дна, а не врізається в схил. */
+export class GroundRing {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.MeshBasicMaterial;
+  private readonly pos: THREE.BufferAttribute;
+
+  constructor(private readonly seg: number, color: number, opacity: number) {
+    const geo = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(new Float32Array((seg + 1) * 6), 3).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.pos);
+    const idx: number[] = [];
+    for (let k = 0; k < seg * 2; k += 2) idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    geo.setIndex(idx);
+    this.material = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+    this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.frustumCulled = false;
+  }
+
+  /** Покласти кільце з центром (cx, cz) і радіусами inner…outer на дно. */
+  place(cx: number, cz: number, inner: number, outer: number, lift = 0.05): void {
+    const p = this.pos.array as Float32Array;
+    for (let k = 0; k <= this.seg; k++) {
+      const ang = (k / this.seg) * Math.PI * 2;
+      const c = Math.cos(ang);
+      const s = Math.sin(ang);
+      for (let e = 0; e < 2; e++) {
+        const r = e ? outer : inner;
+        const x = cx + c * r;
+        const z = cz + s * r;
+        const o = (k * 2 + e) * 3;
+        p[o] = x;
+        p[o + 1] = floorAt(x, z) + lift;
+        p[o + 2] = z;
+      }
+    }
+    this.pos.needsUpdate = true;
+  }
+}
+
 // ---------- світ ----------
 
 const SAND = new THREE.Color(0xe0cb95);
@@ -108,6 +179,16 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   }
   plane.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   plane.computeVertexNormals();
+  const gp = plane.parameters;
+  floorGrid = {
+    h: Float32Array.from({ length: pos.count }, (_, i) => pos.getY(i)),
+    x0: -gp.width / 2,
+    z0: zMin,
+    dx: gp.width / gp.widthSegments,
+    dz: gp.height / gp.heightSegments,
+    nx: gp.widthSegments,
+    nz: gp.heightSegments,
+  };
   const terrainMat = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { caustics: true });
   scene.add(new THREE.Mesh(plane, terrainMat));
 
@@ -143,10 +224,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     new THREE.BufferGeometry(),
     patchMaterial(new THREE.MeshLambertMaterial({ color: 0x2b343a }), { caustics: true }),
   );
-  const baseRing = new THREE.Mesh(
-    new THREE.RingGeometry(WORLD.baseRadius - 0.2, WORLD.baseRadius, 64).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.22, depthWrite: false }),
-  );
+  const baseRing = new GroundRing(96, 0xffe066, 0.22);
   // Маяк станції: світить на дно і видно здалеку в каламуті
   const lamp = new THREE.PointLight(0xffd38a, 25, 18, 2);
   const glowMat = new THREE.SpriteMaterial({
@@ -159,7 +237,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   });
   const glow = new THREE.Sprite(glowMat);
   glow.scale.setScalar(2.2);
-  scene.add(boat, station, hose, baseRing, lamp, glow);
+  scene.add(boat, station, hose, baseRing.mesh, lamp, glow);
   const basePoint = new THREE.Vector3();
   const intake = new THREE.Vector3();
   const vent = new THREE.Vector3();
@@ -168,7 +246,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     const floorY = heightAt(0, z);
     boat.position.set(-CRANE_TIP.x, 0.05, z - CRANE_TIP.z);
     station.position.set(0, floorY - 0.05, z);
-    baseRing.position.set(0, floorY + 0.15, z);
+    baseRing.place(0, z, WORLD.baseRadius - 0.2, WORLD.baseRadius);
     intake.copy(STATION_INTAKE).add(station.position);
     vent.copy(STATION_VENT).add(station.position);
     glow.position.copy(STATION_BEACON).add(station.position);
@@ -257,7 +335,6 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
         s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
         s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));
       }
-      baseRing.rotation.y = t * 0.3;
 
       // Човен погойдується на хвилях
       boat.position.y = 0.05 + Math.sin(t * 0.9) * 0.06;
