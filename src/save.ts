@@ -91,7 +91,7 @@ export function defaultSave(): SaveData {
     version: SAVE_VERSION,
     region: 'bay',
     coins: 0,
-    levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0 },
+    levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0, lift: 0, sprayer: 0 },
     cleaners: 0,
     muted: false,
     mapNotified: [],

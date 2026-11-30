@@ -2,11 +2,12 @@ import type { SpeciesId, UpgradeId } from './config';
 
 const uk = {
   title: 'Clean the Ocean',
-  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс' },
+  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс', harbor: 'Гавань' },
   zones: {
     bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
     reef: ['Лагуна', 'Кораловий сад', 'Рифова стіна', 'Синя прірва'],
     kelp: ['Скелястий берег', 'Ламінарієвий ліс', 'Кам’яні гряди', 'Холодна глибина'],
+    harbor: ['Причал', 'Фарватер', 'Затонулий корабель', 'Портова западина'],
   },
   zoneClean: '{zone} · чисто {pct}%',
   depth: '{n} м',
@@ -45,6 +46,8 @@ const uk = {
     speed: ['Ласти', '+12% швидкості'],
     magnet: ['Автосітка', '+0.5 м радіусу'],
     suit: ['Гідрокостюм', 'Менше холоду: кисень довше'],
+    lift: ['Надувні мішки', '+1 мішок на пірнання: піднімають авто й контейнери'],
+    sprayer: ['Розпилювач', 'Розчиняє нафтові плями швидше й здалеку'],
   } as Record<UpgradeId, [string, string]>,
   max: 'MAX',
   cleanerDesc: 'Шукають дрібне сміття і несуть тобі',
@@ -71,6 +74,16 @@ const uk = {
   regionWelcome: '{region}! Сміття тут дорожче: ×{mul} 💰',
   coldHint: 'Вода крижана — кисень тратиться швидше. Купи гідрокостюм 🥶',
   rescuedSeal: 'Тюленя врятовано! 🦭',
+  harborHint: 'Тут важке сміття й нафта: купи надувні мішки й розпилювач 🎈',
+  needLift: 'Надто важке! Потрібні надувні мішки — купи на човні 🎈',
+  needBags: 'Бракує мішків (авто — 1, контейнер — 2). Поповни на човні 🎈',
+  needSprayer: 'Нафтова пляма! Потрібен розпилювач — купи на човні',
+  attaching: '🎈 Кріплю мішок…',
+  spraying: '💨 Розпилюю абсорбент…',
+  lifted: 'Підняли на поверхню! +{n} 💰',
+  oilCleaned: 'Нафтову пляму розчинено! +{n} 💰',
+  inOil: 'Нафта! Пливеш повільніше',
+  wreckHint: 'Трюм затонулого корабля. Шукай прохід далі — у носі хтось заплутався!',
   winText: 'Сміття: {n} · Види: {s}/{t} · Час: {time}',
   winGo: 'Плавати далі',
   species: {
@@ -94,6 +107,9 @@ const uk = {
     urchin: ['Морські їжаки', 'Їдять ламінарію; видри тримають їх під контролем.'],
     otter: ['Морські видри', 'Сплять на спині, тримаючись лапками, щоб не віднесло.'],
     seal: ['Тюлені', 'Часто заплутуються в загублених сітках.'],
+    octopus: ['Восьминоги', 'Відкривають банки й ховаються в мушлях; змінюють колір за мить.'],
+    starfish: ['Морські зірки', 'Відрощують утрачені промені.'],
+    conger: ['Морські вугри', 'Оселяються в затонулих кораблях і полюють уночі.'],
   } as Record<SpeciesId, [string, string]>,
 };
 
@@ -101,11 +117,12 @@ type Dict = typeof uk;
 
 const en: Dict = {
   title: 'Clean the Ocean',
-  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest' },
+  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor' },
   zones: {
     bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
     reef: ['Lagoon', 'Coral Garden', 'Reef Wall', 'Blue Drop-off'],
     kelp: ['Rocky Shore', 'Kelp Forest', 'Boulder Ridges', 'Cold Deep'],
+    harbor: ['The Pier', 'Shipping Lane', 'Shipwreck', 'Harbor Trench'],
   },
   zoneClean: '{zone} · {pct}% clean',
   depth: '{n} m',
@@ -144,6 +161,8 @@ const en: Dict = {
     speed: ['Fins', '+12% speed'],
     magnet: ['Auto-net', '+0.5 m reach'],
     suit: ['Wetsuit', 'Less cold: air lasts longer'],
+    lift: ['Lift bags', '+1 bag per dive: raise cars and containers'],
+    sprayer: ['Sprayer', 'Dissolves oil slicks faster and from further away'],
   },
   max: 'MAX',
   cleanerDesc: 'Find small trash and bring it to you',
@@ -170,6 +189,16 @@ const en: Dict = {
   regionWelcome: '{region}! Trash is worth more here: ×{mul} 💰',
   coldHint: 'The water is freezing — air runs out faster. Buy a wetsuit 🥶',
   rescuedSeal: 'Seal rescued! 🦭',
+  harborHint: 'Heavy junk and oil here: buy lift bags and a sprayer 🎈',
+  needLift: 'Too heavy! You need lift bags — buy them at the boat 🎈',
+  needBags: 'Not enough bags (car — 1, container — 2). Refill at the boat 🎈',
+  needSprayer: 'Oil slick! You need a sprayer — buy one at the boat',
+  attaching: '🎈 Attaching a lift bag…',
+  spraying: '💨 Spraying absorbent…',
+  lifted: 'Raised to the surface! +{n} 💰',
+  oilCleaned: 'Oil slick dissolved! +{n} 💰',
+  inOil: 'Oil! You swim slower',
+  wreckHint: 'Inside the shipwreck. Find the way through — someone is tangled in the bow!',
   winText: 'Trash: {n} · Species: {s}/{t} · Time: {time}',
   winGo: 'Keep swimming',
   species: {
@@ -193,6 +222,9 @@ const en: Dict = {
     urchin: ['Sea urchins', 'They graze on kelp; otters keep them in check.'],
     otter: ['Sea otters', 'Sleep on their backs, holding paws so they don’t drift apart.'],
     seal: ['Seals', 'Often get tangled in lost fishing nets.'],
+    octopus: ['Octopuses', 'They open jars, hide in shells and change colour in a blink.'],
+    starfish: ['Starfish', 'They regrow lost arms.'],
+    conger: ['Conger eels', 'They move into shipwrecks and hunt at night.'],
   },
 };
 

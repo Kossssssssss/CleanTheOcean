@@ -119,6 +119,15 @@ class Part:
         bmesh.ops.triangulate(self.bm, faces=self.bm.faces[:])
         return self
 
+    def outward(self):
+        """Нормалі назовні (для товстих видавлених багатокутників)."""
+        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces[:])
+        return self
+
+    def center_x(self):
+        xs = [v.co.x for v in self.bm.verts]
+        return self.move(-(min(xs) + max(xs)) / 2, 0, 0)
+
     # --- кольори
     def color(self, m):
         self.bm.normal_update()
@@ -291,6 +300,33 @@ def lathe(profile, seg=16):
                 bm.faces.new((A[k], A[(k + 1) % seg], B[0]))
             else:
                 bm.faces.new((A[k], A[(k + 1) % seg], B[(k + 1) % seg], B[k]))
+    return Part(bm)
+
+
+def sweep(pts, radii, seg=6, caps=True):
+    """Трубка вздовж ламаної pts (радіус radii[i] у кожній точці) без швів на згинах."""
+    bm = bmesh.new()
+    rows = []
+    n = len(pts)
+    prev = None
+    for i, p in enumerate(pts):
+        p = Vector(p)
+        t = (Vector(pts[min(i + 1, n - 1)]) - Vector(pts[max(i - 1, 0)])).normalized()
+        if prev is None:
+            ref = Vector((0, 0, 1)) if abs(t.z) < 0.95 else Vector((1, 0, 0))
+            side = t.cross(ref).normalized()
+        else:
+            side = (prev - t * prev.dot(t)).normalized()  # без перекручування
+        prev = side
+        nrm = t.cross(side)
+        rows.append([bm.verts.new(p + (side * math.cos(a) + nrm * math.sin(a)) * radii[i])
+                     for a in (TAU * k / seg for k in range(seg))])
+    for i in range(n - 1):
+        for k in range(seg):
+            bm.faces.new((rows[i][k], rows[i][(k + 1) % seg], rows[i + 1][(k + 1) % seg], rows[i + 1][k]))
+    if caps:
+        bm.faces.new(list(reversed(rows[0])))
+        bm.faces.new(rows[-1])
     return Part(bm)
 
 
@@ -1505,6 +1541,319 @@ def build_reef_trash():
     sphere(8, 5, 0.022).color(M(0xff6a00, 0.4)).move(0.0, -0.035, 0.0).obj("sunscreen_logo", r, True)
 
 
+# ---------------------------------------------------------------- гавань: тварини
+
+def build_octopus():
+    """Восьминіг: голова з мантією, вісім щупалець розкинуті по дну й закручені на кінчиках."""
+    r = root("octopus")
+    skin, dark, light = M(0xc0583c, 0.6), M(0x8e3c26, 0.6), M(0xf0b49a, 0.6)
+    sphere(16, 10, 0.5).scale(0.34, 0.44, 0.32).rot("X", -0.6).move(0, 0.2, 0.36) \
+        .color(lambda f: dark if center(f).z > 0.48 else skin).obj("octopus_mantle", r, True)
+    sphere(14, 8, 0.5).scale(0.32, 0.28, 0.24).move(0, -0.05, 0.18).color(skin).obj("octopus_head", r, True)
+    for side in (-1, 1):
+        eye(r, side * 0.11, -0.12, 0.27, 0.034, 0xd9b84a, f"octopus_eye{side}")
+    for i in range(8):
+        a = TAU * (i + 0.5) / 8
+        sgn = 1 if i % 2 else -1
+        pts, rad = [], []
+        for k in range(12):
+            u = k / 11
+            ang = a + sgn * 1.1 * u ** 2.5
+            rr_ = 0.1 + 0.62 * u - 0.12 * u ** 4
+            pts.append((math.cos(ang) * rr_, math.sin(ang) * rr_, 0.1 * (1 - u) ** 2 + 0.03 + 0.06 * u ** 3))
+            rad.append(0.07 * (1 - u) + 0.008)
+        sweep(pts, rad, 6).color(lambda f: light if f.normal.z < -0.3 else skin).obj(f"octopus_arm{i}", r, True)
+
+
+def build_starfish():
+    """Морська зірка: п'ять товстих променів у пухирцях."""
+    r = root("starfish")
+    orange, bump = M(0xe8662a, 0.7), M(0xf6b05a, 0.6)
+    rr = random.Random(71)
+    sphere(12, 6, 0.5).scale(0.18, 0.18, 0.08).move(0, 0, 0.04).color(orange).obj("starfish_disc", r, True)
+    for i in range(5):
+        a = TAU * i / 5 + 0.3
+        pts = [(math.cos(a) * d, math.sin(a) * d, 0.035 + 0.01 * math.sin(d * 9)) for d in (0.0, 0.08, 0.16, 0.23, 0.29)]
+        sweep(pts, [0.05, 0.045, 0.035, 0.022, 0.008], 6).scale(1, 1, 0.75).color(orange).obj(f"starfish_arm{i}", r, True)
+        for k in range(4):
+            d = 0.06 + k * 0.055
+            sphere(5, 3, 0.012).move(math.cos(a) * d, math.sin(a) * d, 0.065 - k * 0.008).color(bump).obj(f"starfish_b{i}{k}", r, True)
+
+
+def build_conger():
+    """Морський вугор: довгий сіро-бурий, світле черево, грудні плавці, суцільний плавець уздовж спини."""
+    r = root("conger")
+    L = 2.0
+    pw = lambda t: curve([(0, 0.0), (0.03, 0.04), (0.1, 0.07), (0.3, 0.08), (0.7, 0.065), (0.92, 0.035), (1.0, 0.004)], t)
+    pt = lambda t: curve([(0, 0.0), (0.03, 0.035), (0.1, 0.075), (0.3, 0.09), (0.7, 0.075), (0.92, 0.045), (1.0, 0.01)], t)
+    pb = lambda t: curve([(0, 0.0), (0.03, 0.03), (0.1, 0.065), (0.3, 0.08), (0.7, 0.065), (0.92, 0.035), (1.0, 0.01)], t)
+    b = body(pw, pt, pb, L, 14, 30)
+    b.color(countershade(L, 0, pt, pb, M(0x4a4e52, 0.45), M(0x6e6a5e, 0.45), M(0xd6d2c4, 0.5), 0.25, -0.3)).obj("conger_body", r, True)
+    y = lambda t: (t - 0.5) * L
+    fin = M(0x3c4044, 0.5)
+    edge = M(0x1c1e20, 0.5)
+    top = [(y(t / 20), pt(t / 20) * 0.9) for t in range(5, 20)]
+    poly(top + [(yy, z + 0.045) for yy, z in reversed(top)], "yz", 0, 0.01).color(fin).obj("conger_dorsal", r)
+    poly([(yy, z + 0.045) for yy, z in top[::3]] + [(yy, z + 0.055) for yy, z in reversed(top[::3])], "yz", 0, 0.012) \
+        .color(edge).obj("conger_edge", r)
+    bot = [(y(t / 20), -pb(t / 20) * 0.9) for t in range(9, 20)]
+    poly(bot + [(yy, z - 0.035) for yy, z in reversed(bot)], "yz", 0, 0.01).color(fin).obj("conger_anal", r)
+    for side in (-1, 1):
+        eye(r, side * pw(0.07) * 0.8, y(0.065), pt(0.07) * 0.45, 0.022, 0x8fa0a8, f"conger_eye{side}")
+        poly([(0, 0), (0.07, 0.02), (0.08, 0.07), (0.01, 0.05)], "xy", 0, 0.01).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .move(side * pw(0.16), y(0.15), -0.01).color(fin).obj("conger_pect", r)
+    poly([(y(0.0), -0.004), (y(0.065), -0.014), (y(0.065), -0.026)], "yz", 0, 0.05).color(M(0x2a1a1a, 0.6)).obj("conger_mouth", r)
+
+
+# ---------------------------------------------------------------- гавань: важке сміття, нафта, надувний мішок
+# Ці моделі в реальному розмірі (у грі не множаться на 1.6, як дрібне сміття). Початок координат — на дні.
+# Авто й контейнер світлі: гра фарбує кожен екземпляр своїм кольором.
+
+def build_heavy():
+    rr = random.Random(81)
+    r = root("heavy_car")
+    paint = [M(0xe6e6e6, 0.5), M(0xd2d2d2, 0.55)]
+    rust = [M(0x8a5a3a, 0.9), M(0xa06a40, 0.9)]
+    glass = M(0x23363c, 0.2)
+    # Профіль збоку (y — від переду до заду, z — висота) двома опуклими частинами: кузов і салон
+    lower = [(-2.1, 0.32), (-1.6, 0.3), (1.6, 0.3), (2.12, 0.42), (2.05, 0.95), (1.3, 1.0), (-0.9, 0.98), (-1.3, 0.9), (-2.12, 0.72)]
+    cabin = [(-0.9, 0.96), (1.3, 0.98), (0.72, 1.44), (-0.38, 1.42)]
+
+    def car_col(f):
+        n = f.normal
+        if 0.3 < n.z < 0.92 and abs(n.y) > 0.4:
+            return glass
+        if n.z > 0.5 and rr.random() < 0.25:
+            return rust[0]
+        return rr.choice(rust) if rr.random() < 0.18 else rr.choice(paint)
+
+    poly(lower, "yz", 0, 1.74).center_x().outward().color(car_col).obj("car_body", r)
+    poly(cabin, "yz", 0, 1.6).center_x().outward().color(car_col).obj("car_cabin", r)
+    for side in (-1, 1):
+        poly([(-0.8, 1.02), (0.2, 1.02), (0.2, 1.37), (-0.42, 1.37)], "yz", side * 0.81, 0.02).color(glass).obj("car_win", r)
+        poly([(0.3, 1.02), (1.12, 1.02), (0.78, 1.36), (0.3, 1.36)], "yz", side * 0.81, 0.02).color(glass).obj("car_win2", r)
+        for yy in (-1.32, 1.3):
+            cyl(14, 0.34, depth=0.24).rot("Y", math.pi / 2).move(side * 0.8, yy, 0.34).color(M(0x26282a, 0.9)).obj("car_tire", r, True)
+            cyl(10, 0.2, depth=0.26).rot("Y", math.pi / 2).move(side * 0.8, yy, 0.34).color(M(0x8a8e90, 0.5, 0.6)).obj("car_rim", r)
+        box(0.3, 0.06, 0.14).move(side * 0.58, -2.12, 0.62).color(M(0xf2f0d8, 0.3)).obj("car_light", r)
+        box(0.28, 0.06, 0.12).move(side * 0.62, 2.12, 0.78).color(M(0xb82a22, 0.4)).obj("car_tail", r)
+    box(1.8, 0.14, 0.16).move(0, -2.14, 0.36).color(M(0x3a3c3e, 0.7)).obj("car_bumper", r)
+    box(1.8, 0.14, 0.16).move(0, 2.16, 0.4).color(M(0x3a3c3e, 0.7)).obj("car_bumper2", r)
+    for i in range(7):  # водорості на даху й капоті
+        x, yy = rr.uniform(-0.6, 0.6), rr.uniform(-1.6, 0.6)
+        zz = 1.45 if yy > -0.38 else 0.93
+        sphere(8, 4, 0.5).scale(rr.uniform(0.15, 0.3), rr.uniform(0.15, 0.3), 0.05).move(x, yy, zz) \
+            .color(M(0x5a6e3a, 0.8)).obj("car_algae", r, True)
+
+    r = root("heavy_container")
+    base = [M(0xe8e8e8, 0.6), M(0xdcdcdc, 0.6)]
+    frame = M(0xb4b4b4, 0.6)
+    W, Lc, H = 2.44, 6.06, 2.59
+    box(W - 0.12, Lc - 0.12, H - 0.12).move(0, 0, H / 2).color(lambda f: rr.choice(base) if rr.random() > 0.15 else rust[0]) \
+        .obj("cont_core", r)
+    for side in (-1, 1):
+        for i in range(24):
+            yy = -Lc / 2 + 0.3 + i * (Lc - 0.6) / 23
+            box(0.08, 0.13, H - 0.36).move(side * (W / 2 - 0.03), yy, H / 2) \
+                .color(rust[1] if rr.random() < 0.12 else base[i % 2]).obj("cont_rib", r)
+    for i in range(7):  # ребра на торці без дверей
+        box(0.15, 0.08, H - 0.36).move(-W / 2 + 0.3 + i * (W - 0.6) / 6, -Lc / 2 + 0.03, H / 2).color(base[0]).obj("cont_end", r)
+    # рама: поздовжні й поперечні балки, кутові фітинги
+    for z in (0.08, H - 0.08):
+        for side in (-1, 1):
+            box(0.16, Lc, 0.16).move(side * (W / 2 - 0.08), 0, z).color(frame).obj("cont_rail", r)
+        for yy in (-Lc / 2 + 0.08, Lc / 2 - 0.08):
+            box(W, 0.16, 0.16).move(0, yy, z).color(frame).obj("cont_beam", r)
+    for sx in (-1, 1):
+        for yy in (-Lc / 2 + 0.08, Lc / 2 - 0.08):
+            box(0.16, 0.16, H).move(sx * (W / 2 - 0.08), yy, H / 2).color(frame).obj("cont_post", r)
+    # двері з запірними штангами
+    for sx in (-1, 1):
+        box(W / 2 - 0.12, 0.05, H - 0.3).move(sx * W / 4, Lc / 2 + 0.01, H / 2).color(base[1]).obj("cont_door", r)
+        for k in (0.25, 0.75):
+            x = sx * W / 2 * k
+            limb((x, Lc / 2 + 0.06, 0.2), (x, Lc / 2 + 0.06, H - 0.2), 0.025, 0.025, 6).color(M(0x6a6a6a, 0.5, 0.6)).obj("cont_bar", r, True)
+    for i in range(9):  # водорості на даху
+        sphere(8, 4, 0.5).scale(rr.uniform(0.2, 0.45), rr.uniform(0.2, 0.6), 0.06).move(rr.uniform(-0.9, 0.9), rr.uniform(-2.6, 2.6), H) \
+            .color(M(0x5a6e3a, 0.8)).obj("cont_algae", r, True)
+
+    # Нафтова пляма: темна в'язка хмара з райдужними відблисками
+    r = root("oil_slick")
+    sheen = [M(0x4a3a6e, 0.2), M(0x2e5452, 0.2), M(0x6a5428, 0.2)]
+    oil = M(0x15120e, 0.15)
+    for i, (x, y, z, s) in enumerate(((0, 0, 0, 1.0), (0.9, 0.4, -0.05, 0.55), (-0.8, -0.5, 0.05, 0.6), (0.2, -0.9, 0.1, 0.45))):
+        b = ico(3, 1.0)
+        off = Vector((i * 3.1, i * 1.7, i * 2.3))
+        b.xf(lambda c, off=off: c * (1 + 0.28 * noise.noise(c * 1.6 + off) + 0.08 * noise.noise(c * 5 + off)))
+        b.scale(s, s, s * 0.5).move(x, y, z)
+        b.color(lambda f: rr.choice(sheen) if f.normal.z > 0.55 and rr.random() < 0.3 else oil).obj(f"oil_{i}", r, True)
+
+    # Надувний мішок для підйому: «крапля» догори дном, стропи сходяться до скоби внизу (початок координат)
+    r = root("lift_bag")
+    yel, band_ = M(0xffc21a, 0.5), M(0xff7a1a, 0.5)
+    prof = [(0.0, 1.55), (0.22, 1.52), (0.42, 1.42), (0.54, 1.25), (0.56, 1.05), (0.5, 0.82), (0.38, 0.62), (0.3, 0.52), (0.28, 0.5),
+            (0.0, 0.5)]
+    lathe(list(reversed(prof)), 18).color(lambda f: band_ if 1.0 < center(f).z < 1.12 else yel).obj("lift_bag_body", r, True)
+    for k in range(4):
+        a = TAU * k / 4 + 0.4
+        limb((math.cos(a) * 0.29, math.sin(a) * 0.29, 0.52), (0, 0, 0.06), 0.015, 0.015, 4).color(M(0x2a2a2a, 0.7)).obj("lift_strap", r)
+    torus(0.06, 0.015, 10, 4).rot("X", math.pi / 2).move(0, 0, 0.04).color(M(0x9aa0a4, 0.4, 0.7)).obj("lift_shackle", r)
+
+
+# ---------------------------------------------------------------- гавань: палі причалу й затонулий корабель
+
+def build_piling():
+    """Паля причалу: 12 м, низ закопаний у дно, верх над водою; мідії й балянуси під водою, зелень біля ватерлінії."""
+    r = root("piling")
+    rr = random.Random(91)
+    wood = [M(0x5a4632, 0.9), M(0x4e3c2a, 0.9), M(0x66503a, 0.9)]
+    cyl(10, 0.32, depth=12).move(0, 0, 6).color(lambda f: rr.choice(wood)).obj("piling_post", r, True)
+    cyl(10, 0.36, depth=0.9).move(0, 0, 10.0).color(M(0x5f7a3a, 0.9)).obj("piling_algae", r, True)
+    for i in range(46):
+        a = rr.random() * TAU
+        z = rr.uniform(0.6, 9.4)
+        k = rr.random()
+        if k < 0.6:
+            sphere(6, 4, 0.5).scale(0.06, 0.12, 0.05).rot("Z", a).move(math.cos(a) * 0.34, math.sin(a) * 0.34, z) \
+                .color(M(0x1f2a3a, 0.4)).obj("piling_mussel", r, True)
+        else:
+            cyl(6, 0.05, 0.02, 0.05).rot("Y", math.pi / 2).rot("Z", a).move(math.cos(a) * 0.33, math.sin(a) * 0.33, z) \
+                .color(M(0xd8d2c0, 0.8)).obj("piling_barnacle", r)
+
+
+# Форма корпусу — та сама, що в src/wreck.ts (HULL, BREACH, STERN_GAP, BULKHEADS, BOILER).
+# Локальні координати гри: x — упоперек, z — від корми (−16) до носа (+16), y — угору від дна трюму.
+WRECK_HULL = [(-16, 4.0), (-12, 4.8), (6, 4.8), (10, 4.2), (12, 3.5), (13.5, 2.6), (15, 1.4), (16, 0.0)]
+WRECK_BREACH = (-4.0, -0.5)  # пробоїна на борту +x
+WRECK_STERN_GAP = 1.6  # корма відламана: прохід |x| < 1.6
+WRECK_BULKHEADS = [(-7.0, 1.2, 3.6), (5.0, -3.6, -1.2)]  # z перегородки, двері від x0 до x1
+WRECK_BOILER = (-2.2, -11.0, 0.9)
+
+
+def wreck_w(z):
+    for (z0, w0), (z1, w1) in zip(WRECK_HULL, WRECK_HULL[1:]):
+        if z <= z1:
+            return lerp(w0, w1, (z - z0) / (z1 - z0))
+    return 0.0
+
+
+def wreck_top(z):
+    return 2.6 + 1.4 * smooth(7, 16, z)
+
+
+def build_wreck():
+    r = root("wreck")
+    rr = random.Random(101)
+    G = lambda x, y, z: (x, -z, y)  # гра → Blender
+    red, white = M(0x7a2f26, 0.8), M(0xcfcabb, 0.7)
+    paint = [M(0x2f3a40, 0.7), M(0x2f3a40, 0.7), M(0x8a4a2a, 0.9), M(0x6e3a22, 0.9), M(0xa35a30, 0.9)]
+    algae = [M(0x55663a, 0.9), M(0x667a42, 0.9)]
+    rust = [M(0x8a4a2a, 0.9), M(0x6e3a22, 0.9), M(0xa35a30, 0.9)]
+    n = [0]
+
+    def plate(a, b, y0, y1, col, t=0.22):
+        (ax, az), (bx, bz) = a, b
+        dx, dy = bx - ax, -(bz - az)
+        n[0] += 1
+        box(math.hypot(dx, dy) + 0.02, t, y1 - y0).rot("Z", math.atan2(dy, dx)) \
+            .move((ax + bx) / 2, -(az + bz) / 2, (y0 + y1) / 2).color(col).obj(f"wreck_p{n[0]}", r)
+
+    def panel(a, b, top):
+        """Ділянка борту: червоне днище, біла смуга, фарба або іржа, водорості по краю."""
+        plate(a, b, -1.2, 0.45, red)
+        plate(a, b, 0.45, 0.6, white)
+        plate(a, b, 0.6, top, rr.choice(paint))
+        plate(a, b, top, top + 0.07, rr.choice(algae), 0.28)
+
+    # Борти
+    for s in (-1, 1):
+        for (z0, w0), (z1, w1) in zip(WRECK_HULL, WRECK_HULL[1:]):
+            k = max(1, math.ceil(math.hypot(z1 - z0, w1 - w0) / 1.3))
+            for i in range(k):
+                za, zb = lerp(z0, z1, i / k), lerp(z0, z1, (i + 1) / k)
+                wa, wb = lerp(w0, w1, i / k), lerp(w0, w1, (i + 1) / k)
+                zm = (za + zb) / 2
+                if s > 0 and WRECK_BREACH[0] < zm < WRECK_BREACH[1]:
+                    continue
+                top = wreck_top(zm)
+                near = s > 0 and min(abs(zm - WRECK_BREACH[0]), abs(zm - WRECK_BREACH[1])) < 1.5
+                if near or rr.random() < 0.12:
+                    top -= rr.uniform(0.4, 1.2)
+                panel((s * wa, za), (s * wb, zb), top)
+    # Рвані краї пробоїни
+    for zz, lean in ((WRECK_BREACH[0], -1), (WRECK_BREACH[1], 1)):
+        for j in range(3):
+            y = 0.2 + j * 0.7
+            poly([(0, 0), (lean * 0.55, 0.3), (lean * 0.1, 0.65)], "yz", 0, 0.05).rot("Z", rr.uniform(-0.5, 0.5)) \
+                .move(*G(4.85, y, zz)).color(rr.choice(rust)).obj("wreck_shard", r)
+    # Корма відламана: лишились краї транця
+    for s in (-1, 1):
+        for x0, x1 in ((4.0, 2.8), (2.8, WRECK_STERN_GAP)):
+            panel((s * x0, -16), (s * x1, -16), 2.6 - rr.uniform(0.2, 1.3))
+    # Перегородки з дверима
+    for zb, d0, d1 in WRECK_BULKHEADS:
+        w = wreck_w(zb) - 0.1
+        for xa, xb in ((-w, d0), (d1, w)):
+            k = max(1, math.ceil((xb - xa) / 1.3))
+            for i in range(k):
+                plate((lerp(xa, xb, i / k), zb), (lerp(xa, xb, (i + 1) / k), zb), -1.2, 2.2 - rr.uniform(0, 0.5), rr.choice(rust), 0.18)
+        for x in (d0, d1):
+            limb(G(x, -0.5, zb), G(x, 2.0, zb), 0.07, 0.07, 6).color(rust[1]).obj("wreck_door", r, True)
+    # Шпангоути зсередини
+    zz = -15.0
+    while zz < 14:
+        if not (WRECK_BREACH[0] - 0.5 < zz < WRECK_BREACH[1] + 0.5):
+            for s in (-1, 1):
+                w = wreck_w(zz) - 0.2
+                box(0.14, 0.14, wreck_top(zz) + 0.5).move(*G(s * w, (wreck_top(zz) - 0.5) / 2 - 0.1, zz)).color(rust[0]).obj("wreck_rib", r)
+        zz += 2.0
+    # Бімси палуби: частина обламана
+    for zz, part in ((-13, 1), (-9, 0.5), (-2.5, 1), (2, -0.6), (8.5, 0.7)):
+        w = wreck_w(zz) - 0.1
+        x0, x1 = (-w, -w + 2 * w * part) if part > 0 else (w + 2 * w * part, w)
+        y = wreck_top(zz) - 0.12
+        box(x1 - x0, 0.18, 0.18).move(*G((x0 + x1) / 2, y, zz)).color(rr.choice(rust)).obj("wreck_beam", r)
+    # Ілюмінатори зовні
+    zz = -13.5
+    while zz < 4.5:
+        for s in (-1, 1):
+            if s > 0 and WRECK_BREACH[0] - 0.6 < zz < WRECK_BREACH[1] + 0.6:
+                continue
+            x = s * (wreck_w(zz) + 0.12)
+            torus(0.17, 0.035, 14, 5).rot("Y", math.pi / 2).move(*G(x, 1.6, zz)).color(M(0xb08a3a, 0.4, 0.6)).obj("wreck_port", r)
+            cyl(10, 0.15, depth=0.04).rot("Y", math.pi / 2).move(*G(x, 1.6, zz)).color(M(0x1d3a40, 0.2)).obj("wreck_glass", r)
+        zz += 2.5
+    # Форштевень, клюзи, якірний ланцюг на піску
+    limb(G(0, -1.2, 16.05), G(0, 4.3, 16.05), 0.16, 0.13, 8).color(paint[0]).obj("wreck_stem", r, True)
+    for s in (-1, 1):
+        torus(0.2, 0.06, 12, 5).rot("Y", math.pi / 2).rot("Z", -s * 0.5).move(*G(s * 2.15, 3.2, 14.2)).color(rust[1]).obj("wreck_hawse", r)
+    chain = [G(2.3, 3.1, 14.2), G(3.2, 1.8, 15.6), G(4.4, 0.5, 17.4), G(5.6, 0.1, 19.6), G(6.4, 0.08, 22.5), G(6.2, 0.08, 25.5)]
+    sweep(chain, [0.09] * len(chain), 6).color(M(0x3a2a20, 0.9)).obj("wreck_chain", r, True)
+    # Зламана щогла лежить поперек трюму
+    limb(G(-5.4, 2.95, -1.8), G(6.6, 2.4, 3.6), 0.17, 0.12, 10).color(M(0x6a5038, 0.9)).obj("wreck_mast", r, True)
+    limb(G(1.2, 2.7, 1.2), G(0.4, 2.95, -2.6), 0.07, 0.06, 6).color(M(0x6a5038, 0.9)).obj("wreck_yard", r, True)
+    # Машинне відділення: котел, штурвал на підлозі
+    bx, bz, br = WRECK_BOILER
+    cyl(16, br, depth=2.0).move(*G(bx, 0.9, bz)).color(lambda f: rr.choice(rust)).obj("wreck_boiler", r, True)
+    sphere(16, 6, br).scale(1, 1, 0.4).move(*G(bx, 1.9, bz)).color(rust[1]).obj("wreck_boiler_top", r, True)
+    limb(G(bx + 0.5, 1.6, bz), G(bx + 1.4, 1.9, bz + 2.4), 0.1, 0.1, 6).color(rust[2]).obj("wreck_pipe", r, True)
+    torus(0.42, 0.04, 18, 5).move(*G(1.8, 0.08, -12.5)).color(M(0x6a5038, 0.9)).obj("wreck_wheel", r)
+    for k in range(4):
+        a = k * math.pi / 4
+        limb(G(1.8 - math.cos(a) * 0.55, 0.08, -12.5 - math.sin(a) * 0.55), G(1.8 + math.cos(a) * 0.55, 0.08, -12.5 + math.sin(a) * 0.55),
+             0.025, 0.025, 4).color(M(0x6a5038, 0.9)).obj("wreck_spoke", r)
+    # Вантаж у носовому трюмі й дошки на підлозі
+    for x, z, rot in ((-1.8, 7.2, 0.3), (1.6, 8.4, -0.2), (-0.6, 12.5, 0.6)):
+        box(0.8, 0.8, 0.6).rot("Z", rot).move(*G(x, 0.3, z)).color(M(0x7a5a36, 0.9)).obj("wreck_crate", r)
+    for i in range(6):
+        x, z = rr.uniform(-3, 3), rr.uniform(-6, 4)
+        box(0.25, rr.uniform(1.2, 2.4), 0.06).rot("Z", rr.uniform(0, math.pi)).move(*G(x, 0.04, z)).color(M(0x5a4632, 0.9)).obj("wreck_plank", r)
+    # Рятувальне коло на борту
+    torus(0.32, 0.08, 16, 6).rot("Y", math.pi / 2) \
+        .color(lambda f: M(0xe8e4dc, 0.6) if int((math.atan2(center(f).y, center(f).z) + 4) * 1.27) % 2 else M(0xc8382a, 0.6)) \
+        .move(*G(4.98, 1.9, 2.6)).obj("wreck_ring", r)
+
+
 # ---------------------------------------------------------------- збірка
 
 build_fish()
@@ -1522,12 +1871,18 @@ build_manta()
 build_otter()
 build_seal()
 build_urchin()
+build_octopus()
+build_starfish()
+build_conger()
 build_diver()
 build_bags()
 build_boat()
 build_trash()
 build_reef_trash()
 build_kelp_trash()
+build_heavy()
+build_piling()
+build_wreck()
 build_flora()
 build_props()
 build_station()
@@ -1541,6 +1896,18 @@ for o in roots:
     print(f"  {o.name:16s} parts={len(o.children):3d} tris={tris}")
 print("TOTAL TRIS:", total)
 
+# Частини кожної моделі зливаємо в один меш: гра все одно об'єднує їх, а сотні дрібних вузлів роздувають GLB
+if not PREVIEW:
+    for o in roots:
+        kids = [c for c in o.children if c.type == "MESH"]
+        if len(kids) < 2:
+            continue
+        bpy.ops.object.select_all(action="DESELECT")
+        for c in kids:
+            c.select_set(True)
+        bpy.context.view_layer.objects.active = kids[0]
+        bpy.ops.object.join()
+
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_apply=True)
@@ -1549,14 +1916,14 @@ print("EXPORTED", OUT, os.path.getsize(OUT), "bytes")
 # ---------------------------------------------------------------- прев'ю-аркуш
 if PREVIEW:
     os.makedirs(PREVIEW, exist_ok=True)
-    only = argv[2] if len(argv) > 2 else None
+    only = set(argv[2].split(",")) if len(argv) > 2 else None  # одна модель або кілька через кому
     if only:
         for o in roots:
-            if o.name != only:
+            if o.name not in only:
                 for c in [o] + list(o.children):
                     c.hide_render = True
-        roots = [o for o in roots if o.name == only]
-    cols = 6 if not only else 1
+        roots = [o for o in roots if o.name in only]
+    cols = 6 if not only else min(3, len(roots))
     cell = 3.0
     for i, o in enumerate(sorted(roots, key=lambda o: o.name)):
         pts = [c.matrix_world @ Vector(b) for c in o.children if c.type == "MESH" for b in c.bound_box]

@@ -19,6 +19,7 @@ import {
   HAND,
   AD_NET,
   DOLPHIN,
+  SALVAGE,
   upgradeCost,
   type SpeciesDef,
   type SpeciesId,
@@ -47,6 +48,8 @@ import { Hud, type Card, type ShopTab } from './hud';
 import { loadModels } from './assets';
 import { WATER, setWaterQuality } from './water';
 import { Bubbles } from './bubbles';
+import { Salvage } from './salvage';
+import { clearOf, collide, inWreck } from './wreck';
 import { updateView, view } from './view';
 
 document.documentElement.lang = lang;
@@ -103,6 +106,7 @@ function start(): void {
   const helpers = new Helpers(scene);
   const diver = new Diver(scene);
   const bubbles = new Bubbles(scene);
+  const salvage = new Salvage(scene, trash, bubbles);
   const input = new Input(renderer.domElement, app);
   const hud = new Hud(app);
 
@@ -133,6 +137,14 @@ function start(): void {
   let teleported = false;
   let lowWarned = false;
   let fullWarned = false;
+  /** Надувних мішків лишилось на це пірнання (поповнюються біля станції). */
+  let bags = S.levels.lift;
+  let inOil = false;
+  /** Пауза між підказками «бракує мішків / розпилювача». */
+  let hintCd = 0;
+  let wreckHinted = false;
+  /** Скільки секунд водолаз упирається в стінку, пливучи до цілі. */
+  let stuck = 0;
   let modal: 'log' | 'faint' | 'win' | null = null;
   let adPlaying = false;
   let resetArmed = false;
@@ -161,6 +173,7 @@ function start(): void {
   helpers.setCleaners(S.cleaners, diver.pos);
   if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id], mul: REGION.valueMul }), 4.5, 'good');
   if (firstVisit && REGION.cold > 0) hud.toast(L.coldHint, 6, 'warn');
+  if (firstVisit && salvage.any) hud.toast(L.harborHint, 6, 'warn');
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
@@ -298,6 +311,7 @@ function start(): void {
     S.levels[id]++;
     stats = statsFor(S.levels);
     oxygen = stats.oxygen;
+    bags = S.levels.lift;
     audio.play('buy');
     markDirty();
   }
@@ -427,7 +441,8 @@ function start(): void {
   }
 
   function tryTow(): void {
-    if (modal || faint > 0 || atBase || !helpers.canTow()) return;
+    // Усередині корабля буксир упирався б у стінки
+    if (modal || faint > 0 || atBase || !helpers.canTow() || inWreck(diver.pos.x, diver.pos.z)) return;
     helpers.startTow();
     audio.play('click');
   }
@@ -596,6 +611,7 @@ function start(): void {
       camWanted.x += fx * 0.7;
       camWanted.z += fz * 0.7;
     }
+    [camWanted.x, camWanted.z] = clearOf(camWanted.x, camWanted.z, 0.6, false); // не всередині палі причалу
     camWanted.y = Math.min(camWanted.y, -0.4); // не виринати над водою
     camWanted.y = Math.max(camWanted.y, heightAt(camWanted.x, camWanted.z) + 0.8);
     if (dt < 0) camera.position.copy(camWanted);
@@ -654,7 +670,7 @@ function start(): void {
           // Наприкінці зони допомагаємо знайти останнє сміття
           const b = bandOf(diver.pos.z);
           if (bands[b] >= 0.85) {
-            const it = trash.nearestIdle(diver.pos, 90, 99, undefined, Infinity, b);
+            const it = trash.nearestIdle(diver.pos, 90, 99, undefined, Infinity, b, true);
             if (it && it.pos.distanceTo(diver.pos) > HAND.reach + 1) {
               arrowTarget = nearestTmp.copy(it.pos);
               arrowIsBase = false;
@@ -701,11 +717,11 @@ function start(): void {
       if (it.state !== 'idle') continue;
       const dist = it.pos.distanceTo(camera.position);
       if (dist > 34) continue;
-      proj.copy(it.pos).project(camera);
+      proj.copy(it.pos).setY(it.pos.y + it.height / 2).project(camera);
       if (proj.z > 1 || proj.z < -1) continue;
       const sx = ((proj.x + 1) / 2) * view.w;
       const sy = ((1 - proj.y) / 2) * view.h;
-      const tol = Math.max(isTouch ? 44 : 30, (0.6 * focal) / dist);
+      const tol = Math.max(isTouch ? 44 : 30, (it.radius * focal) / dist);
       const d = Math.hypot(sx - x, sy - y);
       if (d > tol) continue;
       const score = d / tol + dist * 0.01;
@@ -718,6 +734,7 @@ function start(): void {
   }
 
   function inReach(it: TrashItem): boolean {
+    if (it.special) return salvage.near(it, diver.pos, S.levels.sprayer);
     return (
       Math.hypot(it.pos.x - diver.pos.x, it.pos.z - diver.pos.z) <= HAND.reach &&
       Math.abs(it.pos.y - diver.pos.y) <= HAND.vertical
@@ -743,7 +760,7 @@ function start(): void {
     let best: TrashItem | null = null;
     let bd = Infinity;
     for (const it of trash.items) {
-      if (it.state !== 'idle' || !inReach(it)) continue;
+      if (it.state !== 'idle' || it.special || !inReach(it)) continue;
       const d = it.pos.distanceToSquared(diver.pos);
       if (d < bd) {
         bd = d;
@@ -758,6 +775,11 @@ function start(): void {
     if (modal || adPlaying || faint > 0 || helpers.towing) return;
     const it = pick(x, y);
     if (!it) return;
+    // Авто, контейнер чи нафта: підпливаємо, а мішок чи розпилювач спрацюють самі
+    if (it.special) {
+      goTo = inReach(it) ? null : it;
+      return;
+    }
     if (inReach(it)) {
       collect(it);
       goTo = null;
@@ -814,7 +836,11 @@ function start(): void {
     if (netBoost > 0 && !paused) netBoost = Math.max(0, netBoost - dt);
     const magnet = netBoost > 0 ? Math.max(stats.magnet, AD_NET.radius) : stats.magnet;
     const autoTarget = towing ? base : goTo ? goTo.pos : null;
-    diver.update(dt, worldMove(iv), stats.speed, magnet, autoTarget, towing ? DOLPHIN.towSpeed : stats.speed, netBoost > 0);
+    const px = diver.pos.x;
+    const pz = diver.pos.z;
+    // У нафтовій плямі пливемо повільніше
+    const swim = stats.speed * (inOil ? SALVAGE.oilSlow : 1);
+    diver.update(dt, worldMove(iv), swim, magnet, autoTarget, towing ? DOLPHIN.towSpeed : swim, netBoost > 0);
     // Крізь станцію не пропливаємо
     const scz = ANCHORS[RS.anchor].z;
     const sod = Math.hypot(diver.pos.x, diver.pos.z - scz);
@@ -822,6 +848,9 @@ function start(): void {
       diver.pos.x *= STATION_RADIUS / sod;
       diver.pos.z = scz + (diver.pos.z - scz) * (STATION_RADIUS / sod);
     }
+    // І крізь стінки корабля та палі причалу; якщо довго впираємось, пливучи до цілі, — кидаємо ціль
+    stuck = collide(px, pz, diver.pos, diver.vel, 0.6) && goTo ? stuck + dt : 0;
+    if (stuck > 1.2) goTo = null;
     const depth = Math.max(0, Math.round(-diver.pos.y));
     atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;
     if (towing && atBase) helpers.endTow();
@@ -829,7 +858,7 @@ function start(): void {
 
     // Рука і автосітка водолаза
     if (goTo && live && inReach(goTo)) {
-      collect(goTo);
+      if (!goTo.special) collect(goTo);
       goTo = null;
     }
     const got = trash.update(dt, diver.pos, live ? magnet : 0, stats.cargo - cargoUsed());
@@ -864,11 +893,38 @@ function start(): void {
 
     // Сітки з тваринами
     const nr = nets.update(dt, diver.pos, camera.position, live);
-    if (nr.cutting >= 0) hud.setAction(L.cutting, nr.progress);
-    else hud.setAction(null);
     if (nr.freed >= 0) {
       bubbles.emit(nets.animalWorldPos(nr.freed, mouth), 40, 2.5, 1.3);
       rescue(nr.freed);
+    }
+
+    // Важке сміття й нафта: мішки чіпляються й розпилювач працює самі, коли водолаз поруч
+    const sv = salvage.update(dt, diver.pos, { live, bags, lift: S.levels.lift, spray: S.levels.sprayer });
+    if (nr.cutting >= 0) hud.setAction(L.cutting, nr.progress);
+    else if (sv.action) hud.setAction(sv.action === 'attach' ? L.attaching : L.spraying, sv.progress);
+    else hud.setAction(null);
+    if (sv.used) {
+      bags -= sv.used;
+      audio.play('buy');
+    }
+    for (const it of sv.done) {
+      const gain = deliverItems([it]);
+      hud.toast(fmt(it.special === 'oil' ? L.oilCleaned : L.lifted, { n: gain }), 3, 'good');
+      audio.play('deliver');
+    }
+    hintCd = Math.max(0, hintCd - dt);
+    if (sv.need && hintCd <= 0) {
+      hintCd = 6;
+      hud.toast(sv.need === 'lift' ? L.needLift : sv.need === 'bags' ? L.needBags : L.needSprayer, 3.5, 'warn');
+    }
+    if (sv.inOil && !inOil && hintCd <= 0) {
+      hintCd = 4;
+      hud.toast(L.inOil, 2, 'warn');
+    }
+    inOil = sv.inOil;
+    if (!wreckHinted && live && inWreck(diver.pos.x, diver.pos.z)) {
+      wreckHinted = true;
+      hud.toast(L.wreckHint, 4.5);
     }
 
     // Медузи
@@ -887,6 +943,7 @@ function start(): void {
       if (oxygen < stats.oxygen && Math.random() < dt * 25) bubbles.emit(world.vent, 1, 0.4, 1.2);
       oxygen = Math.min(stats.oxygen, oxygen + dt * stats.oxygen * 0.8);
       lowWarned = false;
+      bags = S.levels.lift;
       deliverCargo();
     } else if (live && !towing) {
       oxygen -= dt * oxygenDrain(depth, S.levels.suit);
@@ -957,6 +1014,7 @@ function start(): void {
     hud.showShop(atBase && live);
     hud.setOxygen(oxygen / stats.oxygen);
     hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
+    hud.setLift(salvage.any ? bags : null, S.levels.lift);
     const band = bandOf(diver.pos.z);
     hud.setZone(fmt(L.zoneClean, { zone: zoneName(band), pct: Math.round(bands[band] * 100) }), bands[band]);
     hud.setTow(helpers.hasDolphin ? (helpers.towing ? -1 : helpers.towCooldown) : null, L.towReady);
@@ -973,9 +1031,10 @@ function start(): void {
     const mk = goTo ?? hovered;
     marker.visible = !!mk && live;
     if (mk) {
-      marker.position.copy(mk.pos);
+      marker.position.copy(mk.pos).setY(mk.pos.y + mk.height / 2);
       marker.quaternion.copy(camera.quaternion);
-      marker.scale.setScalar(1 + Math.sin(T * 6) * 0.08);
+      // Кільце охоплює весь предмет: для авто й контейнера воно більше
+      marker.scale.setScalar((mk.special ? mk.radius * mk.scale * 1.8 : 1) * (1 + Math.sin(T * 6) * 0.08));
       markerMat.color.set(goTo ? 0xffd166 : inReach(mk) ? 0x8ff5a8 : 0xffffff);
     }
     hud.update(dt);

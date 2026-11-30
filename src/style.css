@@ -79,7 +79,8 @@ canvas {
   font-size: 17px;
   white-space: nowrap;
 }
-.cargo.full {
+.cargo.full,
+.lift.full {
   color: #ffd166;
 }
 .zone {

@@ -31,7 +31,7 @@ export function cleanlinessAt(z: number, bands: number[]): number {
 
 const SUIT_MAX = 4;
 
-export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit';
+export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit' | 'lift' | 'sprayer';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -42,12 +42,15 @@ export interface UpgradeDef {
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12] },
-  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12] },
-  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8, 9] },
-  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8, 9] },
+  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12, 14] },
+  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12, 14] },
+  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8, 9, 10] },
+  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8, 9, 10] },
   // Гідрокостюм з'являється в магазині, коли гравець дістався холодного моря
   { id: 'suit', baseCost: 60, growth: 1.6, maxLevel: [0, 0, SUIT_MAX] },
+  // Надувні мішки й розпилювач — у гавані; рівень мішків = скільки їх береш у пірнання
+  { id: 'lift', baseCost: 150, growth: 1.7, maxLevel: [0, 0, 0, 4] },
+  { id: 'sprayer', baseCost: 120, growth: 1.6, maxLevel: [0, 0, 0, 4] },
 ];
 
 /** Найвищий доступний рівень спорядження; `tier` — індекс найдальшого регіону, де вже був гравець. */
@@ -74,6 +77,22 @@ export function statsFor(l: Levels) {
 export function oxygenDrain(depth: number, suit = 0): number {
   return (1 + depth / 40) * (1 + REGION.cold * (1 - Math.min(1, suit / SUIT_MAX)));
 }
+
+// ---------- важке сміття й нафта (гавань) ----------
+
+export const SALVAGE = {
+  /** На якій відстані від краю авто чи контейнера можна чіпляти мішок, м. */
+  reach: 2.2,
+  /** Скільки секунд кріпимо мішок. */
+  attachTime: 1.5,
+  /** Найбільша швидкість підйому, м/с. */
+  liftSpeed: 3,
+  /** У нафтовій плямі водолаз пливе повільніше. */
+  oilSlow: 0.45,
+};
+
+/** Розпилювач: дальність від краю плями (м) і швидкість розчинення (частка за секунду). */
+export const sprayStats = (level: number) => ({ range: 2.5 + 0.5 * level, rate: 0.25 + 0.12 * level });
 
 // ---------- збирання рукою і автосітка за рекламу ----------
 
@@ -137,7 +156,10 @@ export type SpeciesId =
   | 'manta'
   | 'urchin'
   | 'otter'
-  | 'seal';
+  | 'seal'
+  | 'octopus'
+  | 'starfish'
+  | 'conger';
 
 export type Behavior = 'school' | 'wander' | 'floor' | 'still' | 'glide' | 'giant';
 
@@ -205,11 +227,26 @@ const KELP_SPECIES: SpeciesDef[] = [
   { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
 ];
 
+const HARBOR_SPECIES: SpeciesDef[] = [
+  { id: 'sardine', band: 0, at: 0.15, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 3, scale: 0.5, height: 2.5 } },
+  { id: 'starfish', band: 0, at: 0.35, color: 0xe8662a, look: { model: 'starfish', behavior: 'still', count: 16, groups: 16, scale: 1.3, height: 0 } },
+  { id: 'crab', band: 0, at: 0.6, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 8, groups: 8, scale: 0.42, height: 0 } },
+  { id: 'seahorse', band: 0, at: 0.85, color: 0xf2b632, look: { model: 'seahorse', behavior: 'wander', count: 6, groups: 6, scale: 0.9, height: 0.9 } },
+  { id: 'tuna', band: 1, at: 0.2, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 4 } },
+  { id: 'octopus', band: 1, at: 0.45, color: 0xc0583c, look: { model: 'octopus', behavior: 'floor', count: 4, groups: 4, scale: 1, height: 0 } },
+  { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 4, groups: 4, scale: 1.3, height: 1.2 } },
+  { id: 'conger', band: 2, at: 0.5, color: 0x5a5e62, look: { model: 'conger', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.6 } },
+  { id: 'seal', band: 3, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
+  { id: 'lantern', band: 3, at: 0.25, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 24, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+  { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
+];
+
 // ---------- регіони ----------
 // Кожне море — окрема мапа зі своїм рельєфом (world.ts), сміттям, якорями, сітками й видами.
 // Монети, спорядження й знайдені види — спільні; решта прогресу зберігається окремо для кожного регіону.
 
-export type RegionId = 'bay' | 'reef' | 'kelp';
+export type RegionId = 'bay' | 'reef' | 'kelp' | 'harbor';
 
 /** Яке сміття трапляється в регіоні: модель (див. trash.ts), частота, з якої відстані від берега. */
 export interface TrashSpawn {
@@ -241,7 +278,17 @@ export interface RegionDef {
   species: SpeciesDef[];
   /** Умова відкриття: чистота іншого регіону (середня по поясах). null — відкритий одразу. */
   unlock: { region: RegionId; clean: number } | null;
+  /** Важке сміття (heavy_*) і нафтові плями на сталих місцях; додаються після звичайного сміття. */
+  salvage?: { model: string; x: number; z: number }[];
+  /** Затонулий корабель: центр і поворот (форма корпусу — у wreck.ts). */
+  wreck?: { x: number; z: number; yaw: number };
+  /** Палі причалу: ряди по x, від z0 до z1 з кроком dz. */
+  pier?: { xs: number[]; z0: number; z1: number; dz: number };
 }
+
+const car = (x: number, z: number) => ({ model: 'heavy_car', x, z });
+const container = (x: number, z: number) => ({ model: 'heavy_container', x, z });
+const oil = (x: number, z: number) => ({ model: 'oil_slick', x, z });
 
 export const REGIONS: Record<RegionId, RegionDef> = {
   bay: {
@@ -349,6 +396,53 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     ],
     species: KELP_SPECIES,
     unlock: { region: 'reef', clean: 0.8 },
+  },
+  // Гавань: причал на палях → фарватер із контейнерами → затонулий корабель → портова западина
+  harbor: {
+    id: 'harbor',
+    seed: 5151,
+    halfWidth: 38,
+    maxZ: 180,
+    trashCount: 240,
+    trash: [
+      { model: 'trash_bottle', weight: 3, minZ: 0 },
+      { model: 'trash_can', weight: 3, minZ: 0 },
+      { model: 'trash_bag', weight: 3, minZ: 0 },
+      { model: 'trash_rings', weight: 2, minZ: 0 },
+      { model: 'trash_buoy', weight: 2, minZ: 0 },
+      { model: 'trash_tire', weight: 2.5, minZ: 10 },
+      { model: 'trash_line', weight: 2, minZ: 20 },
+      { model: 'trash_crate', weight: 2, minZ: 20 },
+      { model: 'trash_barrel', weight: 1.5, minZ: 60 },
+    ],
+    salvage: [
+      car(17, 19), car(23, 7), car(-16, 30), car(-8, 56), car(12, 62), car(-26, 80), car(20, 98), car(8, 146), car(-14, 158),
+      container(24, 52), container(-2, 76), container(20, 86), container(14, 106), container(24, 118), container(-28, 104),
+      container(26, 150), container(12, 172), container(-20, 170),
+      oil(-6, 34), oil(10, 50), oil(2, 66), oil(-14, 72), oil(16, 80), oil(-9, 108), oil(6, 104), oil(-24, 122),
+      oil(-12, 138), oil(18, 150), oil(-26, 152), oil(-8, 164),
+    ],
+    valueMul: 4,
+    flora: { corals: 10, kelp: 110, seagrass: 120, kelpMax: 9, kelpFrom: 45 },
+    rocks: 50,
+    cold: 0,
+    jellies: [2, 4, 6, 6],
+    anchors: [
+      { z: 0, cost: 0, needBand: -1, needClean: 0 },
+      { z: 45, cost: 400, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 900, needBand: 1, needClean: 0.5 },
+      { z: 140, cost: 1500, needBand: 2, needClean: 0.5 },
+    ],
+    nets: [
+      { x: -20, z: 66, animal: 'turtle' },
+      // У носовому трюмі корабля: туди веде лише прохід крізь перегородки
+      { x: -5.9, z: 123, animal: 'turtle' },
+      { x: 16, z: 160, animal: 'seal' },
+    ],
+    species: HARBOR_SPECIES,
+    unlock: { region: 'kelp', clean: 0.8 },
+    wreck: { x: -9, z: 113, yaw: 0.3 },
+    pier: { xs: [14, 20, 26], z0: -3, z1: 33, dz: 4 },
   },
 };
 

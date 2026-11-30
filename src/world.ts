@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { WORLD, ANCHORS, REGION, clamp, type RegionId } from './config';
+import { WORLD, ANCHORS, REGION, REGIONS, clamp, type RegionId } from './config';
 import { model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
+import { inWreck, pilings, wreckLocal } from './wreck';
 
 // ---------- випадковість і шум ----------
 
@@ -60,7 +61,31 @@ const TERRAIN: Record<RegionId, (x: number, z: number) => number> = {
     h += valueNoise(x * 0.25 + 5, z * 0.25 - 2) * 0.45;
     return h;
   },
+  // Причал → прокопаний фарватер → рівне плато, де лежить корабель → портова западина
+  harbor(x, z) {
+    const h = harborBase(x, z);
+    // Під кораблем дно рівне: так дно трюму збігається з піском
+    const w = REGIONS.harbor.wreck!;
+    const [lx, lz] = wreckLocal(w, x, z);
+    const m = (1 - smoothstep(5.5, 9, Math.abs(lx))) * (1 - smoothstep(16.5, 21, Math.abs(lz)));
+    if (m <= 0) return h;
+    harborFlat ??= harborBase(w.x, w.z) - 0.2;
+    return h + (harborFlat - h) * m;
+  },
 };
+
+let harborFlat: number | undefined;
+
+function harborBase(x: number, z: number): number {
+  let h = z < 0 ? -4 - z * 0.5 : -4 - Math.min(z, 40) * 0.1;
+  h -= smoothstep(38, 54, z) * 6;
+  // Фарватер — глибший жолоб посередині
+  h -= smoothstep(42, 52, z) * (1 - smoothstep(82, 92, z)) * 3 * (1 - smoothstep(4, 20, Math.abs(x - 4)));
+  h -= Math.max(0, z - 54) * 0.045;
+  h -= smoothstep(132, 152, z) * 9;
+  h += valueNoise(x * 0.07 + 41, z * 0.07 - 3) * (0.6 + smoothstep(20, 60, z) * 0.9) + valueNoise(x * 0.22 + 7, z * 0.22 + 1) * 0.3;
+  return h;
+}
 
 function smoothstep(a: number, b: number, x: number): number {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -192,6 +217,16 @@ const PALETTES: Record<RegionId, Palette> = {
     fogDeep: 0x061c26,
     deepAt: 30,
   },
+  harbor: {
+    sand: 0x8c8470,
+    deepSand: 0x3a4448,
+    algae: 0x56603a,
+    dirtyTint: 0x7e7a66,
+    fogDirty: 0x4a5040,
+    fogClean: 0x3a8496,
+    fogDeep: 0x08202a,
+    deepAt: 28,
+  },
 };
 
 const WHITE = new THREE.Color(0xffffff);
@@ -281,6 +316,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       const x = (rand() * 2 - 1) * (WORLD.halfWidth - 2);
       let z = WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ);
       for (const a of ANCHORS) if (Math.hypot(x, z - a.z) < WORLD.baseRadius + 3) z += 10; // не загороджувати якорі
+      for (let k = 0; k < 6 && inWreck(x, z, 3); k++) z += 8; // і корабель
       const s = 0.4 + rand() * rand() * 2.4;
       d.position.set(x, heightAt(x, z) + s * 0.1, z);
       d.rotation.set((rand() - 0.5) * 0.4, rand() * 6.28, (rand() - 0.5) * 0.4);
@@ -289,6 +325,28 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       rocks.setMatrixAt(i, d.matrix);
     }
     scene.add(rocks);
+  }
+
+  // Гавань: затонулий корабель і палі причалу (зіткнення — у wreck.ts)
+  if (REGION.wreck) {
+    const w = REGION.wreck;
+    const wreck = new THREE.Mesh(model('wreck'), modelMaterial({ caustics: true }, { side: THREE.DoubleSide }));
+    wreck.position.set(w.x, heightAt(w.x, w.z), w.z);
+    wreck.rotation.y = w.yaw;
+    scene.add(wreck);
+  }
+  const piles = pilings();
+  if (piles.length) {
+    const mesh = new THREE.InstancedMesh(model('piling'), modelMaterial(), piles.length);
+    piles.forEach((p, i) => {
+      // Паля 12 м: низ закопаний, верх на 1.5 м над водою
+      d.position.set(p.x, 1.5 - 12, p.z);
+      d.rotation.set(0, i * 1.7, 0);
+      d.scale.setScalar(1);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+    });
+    scene.add(mesh);
   }
 
   // Поверхня води (видно знизу)

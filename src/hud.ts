@@ -48,7 +48,7 @@ export class Hud {
       `<div class="hud">
         <div class="top">
           <div class="o2"><div class="o2-fill"></div><span>O₂</span></div>
-          <div class="stats"><span class="coins"></span><span class="cargo"></span><span class="depth"></span></div>
+          <div class="stats"><span class="coins"></span><span class="cargo"></span><span class="lift"></span><span class="depth"></span></div>
           <div class="tools">
             <button class="icon" data-act="log" aria-label="log">📖</button>
             <button class="icon mute" data-act="mute" aria-label="sound">🔊</button>
@@ -78,7 +78,7 @@ export class Hud {
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
     for (const k of [
-      'o2', 'o2-fill', 'coins', 'cargo', 'depth', 'mute', 'zone-name', 'zone-fill', 'toasts', 'action', 'action-label',
+      'o2', 'o2-fill', 'coins', 'cargo', 'lift', 'depth', 'mute', 'zone-name', 'zone-fill', 'toasts', 'action', 'action-label',
       'action-fill', 'tow', 'tow-label', 'adnet', 'adnet-title', 'adnet-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'dialog-modal', 'dialog-panel',
       'flash', 'fade', 'fps', 'debug',
     ]) {
@@ -130,6 +130,15 @@ export class Hud {
     this.text(this.el.cargo, `🎒 ${used}/${cap}`);
     this.el.cargo.classList.toggle('full', used >= cap);
     this.text(this.el.depth, depth);
+  }
+
+  /** Надувні мішки: скільки лишилось на це пірнання; null — сховати (у регіоні немає важкого сміття). */
+  setLift(left: number | null, max = 0): void {
+    const el = this.el.lift;
+    el.hidden = left === null;
+    if (left === null) return;
+    this.text(el, `🎈 ${left}/${max}`);
+    el.classList.toggle('full', max > 0 && left === 0);
   }
 
   setZone(label: string, clean: number): void {

@@ -7,7 +7,7 @@
     "dev": "vite --host",
     "build": "tsc && vite build",
     "preview": "vite preview --host",
-    "models:pack": "gltfpack -i blender/out/ocean.glb -o src/assets/ocean.glb -cc -kn"
+    "models:pack": "gltfpack -i blender/out/ocean.glb -o src/assets/ocean.glb -cc -kn -vp 16"
   },
   "dependencies": {
     "three": "^0.187.0"

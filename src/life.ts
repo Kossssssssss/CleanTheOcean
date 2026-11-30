@@ -3,6 +3,7 @@ import { WORLD, BAND_LEN, REGION, SPECIES, bandOf, clamp, type SpeciesDef, type 
 import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial, type PatchOpts } from './water';
+import { inWreck } from './wreck';
 
 const CORAL_COLORS = [0xff6f91, 0xff9f43, 0xb084f5, 0xffd166, 0x3dd6c4, 0xff5e5e];
 const DEAD = new THREE.Color(0x8d8a80);
@@ -28,6 +29,9 @@ const SWIM: Record<string, PatchOpts> = {
   otter: { swim: 'body', amp: 0.04, freq: 1.6, len: 0.6 },
   seal: { swim: 'fish', amp: 0.1, freq: 3, len: 0.8 },
   urchin: {},
+  octopus: { swim: 'flap', amp: 0.06, freq: 2.5, len: 0.6, x0: 0.2 },
+  starfish: {},
+  conger: { swim: 'fish', amp: 0.12, freq: 3.5, len: 1 },
 };
 
 interface Plant {
@@ -113,7 +117,8 @@ export class Life {
     const e = new THREE.Euler();
     for (let c = 0; c < REGION.flora.corals; c++) {
       const cx = (rand() * 2 - 1) * (WORLD.halfWidth - 10);
-      const cz = 4 + rand() * (WORLD.maxZ - 10);
+      let cz = 4 + rand() * (WORLD.maxZ - 10);
+      for (let k = 0; k < 6 && inWreck(cx, cz, 3); k++) cz += 8; // не в трюмі корабля
       this.clusters.push({ x: cx, z: cz, band: bandOf(cz) });
       const n = 2 + Math.floor(rand() * 4);
       const color = new THREE.Color(CORAL_COLORS[Math.floor(rand() * CORAL_COLORS.length)]);
@@ -261,6 +266,7 @@ export class Life {
         d.position.set(x, floor - 0.05, z);
         d.rotation.set(0, rand() * 6.28, 0);
         d.scale.set(k.name === 'kelp' ? 4 : s, s, k.name === 'kelp' ? 4 : s);
+        if (inWreck(x, z, 0.6)) d.scale.setScalar(0); // крізь корпус корабля не проростає
         d.updateMatrix();
         mesh.setMatrixAt(i, d.matrix);
         mesh.setColorAt(i, PLANT_DEAD);
