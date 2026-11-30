@@ -2,16 +2,28 @@
 // Кожен кореневий вузол GLB зливається в одну геометрію з кольорами матеріалів у вершинах.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import oceanUrl from './assets/ocean.glb?url';
 
 const lib = new Map<string, THREE.BufferGeometry>();
 
+/** GLB стиснутий gltfpack: координати й нормалі квантовані в цілі числа — переводимо у float перед трансформацією. */
+function toFloat3(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
+  const out = new Float32Array(a.count * 3);
+  for (let i = 0; i < a.count; i++) {
+    out[i * 3] = a.getX(i);
+    out[i * 3 + 1] = a.getY(i);
+    out[i * 3 + 2] = a.getZ(i);
+  }
+  return new THREE.BufferAttribute(out, 3);
+}
+
 function bake(mesh: THREE.Mesh, toRoot: THREE.Matrix4): THREE.BufferGeometry {
   const src = mesh.geometry;
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', src.attributes.position.clone());
-  g.setAttribute('normal', src.attributes.normal.clone());
+  g.setAttribute('position', toFloat3(src.attributes.position));
+  g.setAttribute('normal', toFloat3(src.attributes.normal));
   if (src.index) g.setIndex(src.index.clone());
   g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toRoot, mesh.matrixWorld));
   const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
@@ -24,7 +36,7 @@ function bake(mesh: THREE.Mesh, toRoot: THREE.Matrix4): THREE.BufferGeometry {
 }
 
 export async function loadModels(): Promise<void> {
-  const gltf = await new GLTFLoader().loadAsync(oceanUrl);
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(oceanUrl);
   gltf.scene.updateMatrixWorld(true);
   for (const root of gltf.scene.children) {
     const toRoot = root.matrixWorld.clone().invert();

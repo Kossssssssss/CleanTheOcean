@@ -121,6 +121,11 @@ export class Input {
     return z;
   }
 
+  /** Поворот камери клавішами: R — праворуч (+1), Q — ліворуч (−1). */
+  get turn(): number {
+    return (this.keys.has('KeyR') ? 1 : 0) - (this.keys.has('KeyQ') ? 1 : 0);
+  }
+
   get vector(): { x: number; y: number } {
     if (!this.enabled) return { x: 0, y: 0 };
     const k = this.keys;

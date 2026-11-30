@@ -15,7 +15,8 @@ from mathutils import Matrix, Vector, noise
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.abspath(argv[0]) if argv else os.path.join(HERE, "..", "src", "assets", "ocean.glb")
+# Нестиснутий GLB; у гру його кладе `npm run models:pack` (gltfpack → src/assets/ocean.glb)
+OUT = os.path.abspath(argv[0]) if argv else os.path.join(HERE, "out", "ocean.glb")
 PREVIEW = os.path.abspath(argv[1]) if len(argv) > 1 else None
 rng = random.Random(42)
 TAU = math.pi * 2

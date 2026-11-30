@@ -44,6 +44,9 @@ import { updateView, view } from './view';
 document.documentElement.lang = lang;
 document.title = L.title;
 
+/** Debug-оверлей з таймером по зонах: завжди в dev, у збірці — з параметром ?debug. */
+const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
+
 void platform
   .init()
   .catch(() => undefined)
@@ -420,7 +423,10 @@ function start(): void {
         const bonus = milestoneBonus(i, m);
         S.coins += bonus;
         hud.toast(fmt(L.milestone, { zone: zoneName(i), pct: m * 25, text: L.milestoneText[m], n: bonus }), 3);
-        if (m === 4) platform.happytime();
+        if (m === 4) {
+          S.zoneDoneAt[i] = S.time;
+          platform.happytime();
+        }
         markDirty();
       }
     });
@@ -692,7 +698,10 @@ function start(): void {
     T += dt;
     WATER.time.value = T;
     const paused = modal !== null || adPlaying;
-    if (!paused) S.time += dt;
+    if (!paused) {
+      S.time += dt;
+      S.zoneTime[bandOf(diver.pos.z)] += dt;
+    }
     platform.gameplay(!paused);
 
     const towing = helpers.towing;
@@ -700,6 +709,11 @@ function start(): void {
     const look = input.takeLook();
     if (look) {
       camYaw = wrapAngle(camYaw - look * 0.006);
+      lookHold = 1.5;
+    }
+    const turn = input.turn;
+    if (turn && !paused) {
+      camYaw = wrapAngle(camYaw - turn * dt * 2);
       lookHold = 1.5;
     }
     const zoom = input.takeZoom();
@@ -879,6 +893,23 @@ function start(): void {
     if (dirty && sinceSave > 2) save();
   }
 
+  // ---------- debug-оверлей: час гри, час у кожній зоні, чистота, коли зону очищено ----------
+  const hms = (t: number) => {
+    const s = Math.floor(t);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor(s / 60) % 60;
+    const ss = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  };
+  function debugText(): string {
+    const w = Math.max(...L.zones.map((z) => z.length));
+    const rows = L.zones.map((z, i) => {
+      const done = S.zoneDoneAt[i] ? `✓${hms(S.zoneDoneAt[i])}` : S.milestones[i] >= 4 ? '✓' : '';
+      return `${z.padEnd(w)} ${hms(S.zoneTime[i]).padStart(7)} ${String(Math.round(bands[i] * 100)).padStart(3)}% ${done.padStart(8)}`;
+    });
+    return [`⏱ ${hms(S.time)}`, ...rows].join('\n');
+  }
+
   const clock = new THREE.Timer();
   let first = true;
   renderer.setAnimationLoop(() => {
@@ -894,6 +925,7 @@ function start(): void {
     fpsTime += dt;
     if (fpsTime >= 0.5) {
       hud.setFps(`${Math.round(fpsFrames / fpsTime)} FPS · ${renderer.info.render.calls} dc`);
+      if (DEBUG) hud.setDebug(debugText());
       fpsFrames = 0;
       fpsTime = 0;
     }

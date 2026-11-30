@@ -96,6 +96,17 @@ canvas {
   font-size: 11px;
   opacity: 0.6;
 }
+.debug {
+  position: absolute;
+  top: 58px;
+  right: 12px;
+  font: 11px/1.4 ui-monospace, Consolas, monospace;
+  white-space: pre;
+  text-align: right;
+  text-shadow: 0 1px 2px #000;
+  opacity: 0.8;
+  pointer-events: none;
+}
 .fade {
   position: absolute;
   inset: 0;

@@ -72,13 +72,14 @@ export class Hud {
         <div class="flash"></div>
         <div class="fade"></div>
         <div class="fps"></div>
+        <div class="debug"></div>
       </div>`,
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
     for (const k of [
       'o2', 'o2-fill', 'coins', 'cargo', 'depth', 'mute', 'zone-name', 'zone-fill', 'toasts', 'action', 'action-label',
       'action-fill', 'tow', 'tow-label', 'adnet', 'adnet-title', 'adnet-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'dialog-modal', 'dialog-panel',
-      'flash', 'fade', 'fps',
+      'flash', 'fade', 'fps', 'debug',
     ]) {
       this.el[k] = hud.querySelector<HTMLElement>(`.${k}`)!;
     }
@@ -247,6 +248,11 @@ export class Hud {
 
   setFps(s: string): void {
     this.text(this.el.fps, s);
+  }
+
+  /** Debug-оверлей (dev або ?debug): кілька рядків моноширинного тексту. */
+  setDebug(s: string): void {
+    this.text(this.el.debug, s);
   }
 
   setFade(a: number): void {
