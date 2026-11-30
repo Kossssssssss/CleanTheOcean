@@ -21,12 +21,14 @@ import {
   upgradeCost,
   type SpeciesDef,
   type SpeciesId,
+  REGION,
+  useRegion,
   type UpgradeId,
 } from './config';
 import { L, fmt, lang } from './i18n';
 import { platform } from './platform';
 import { audio } from './audio';
-import { clearSave, defaultSave, loadSave, writeSave } from './save';
+import { clearSave, defaultSave, loadSave, regionSave, writeSave } from './save';
 import { createWorld, heightAt, mulberry32, STATION_RADIUS } from './world';
 import { Diver } from './diver';
 import { Input } from './input';
@@ -78,8 +80,13 @@ function start(): void {
   scene.background = new THREE.Color(0x41604a);
   const camera = new THREE.PerspectiveCamera(60, view.w / view.h, 0.1, 170);
 
+  // Регіон треба вибрати до створення світу: від нього залежать рельєф, сміття, якорі й види
+  const S = loadSave() ?? defaultSave();
+  useRegion(S.region);
+  const RS = regionSave(S, S.region);
+
   // Порядок створення важливий: від нього залежить seed і, отже, id сміття у збереженнях
-  const rand = mulberry32(1337);
+  const rand = mulberry32(REGION.seed);
   const world = createWorld(scene, rand);
   const trash = new TrashField(scene, rand);
   const life = new Life(scene, rand);
@@ -101,9 +108,10 @@ function start(): void {
   const arrowMat = arrow.material;
 
   // ---------- стан ----------
-  const S = loadSave() ?? defaultSave();
   const fresh = S.time === 0 && S.delivered === 0;
   const species = new Set<SpeciesId>(S.species);
+  /** Скільки видів поточного регіону вже знайдено. */
+  const foundHere = () => SPECIES.filter((sp) => species.has(sp.id)).length;
   let stats = statsFor(S.levels);
   let oxygen = stats.oxygen;
   const cargo: TrashItem[] = [];
@@ -120,31 +128,31 @@ function start(): void {
   let sinceSave = 0;
   let progressDirty = true;
   let bands = trash.cleanliness();
-  let base = world.setBase(ANCHORS[S.anchor].z);
+  let base = world.setBase(ANCHORS[RS.anchor].z);
   const out: HelperOut = { toDiver: [], delivered: [] };
 
-  trash.markGone(S.gone);
+  trash.markGone(RS.gone);
   bands = trash.cleanliness();
-  S.rescued.forEach((r, i) => {
+  RS.rescued.forEach((r, i) => {
     if (!r) return;
     nets.setRescued(i);
     const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
     if (NETS[i].animal === 'turtle') helpers.addTurtle(p);
     else helpers.addDolphin(p);
   });
-  diver.place(0, ANCHORS[S.anchor].z + 2.5);
+  diver.place(0, ANCHORS[RS.anchor].z + 2.5);
   helpers.setCleaners(S.cleaners, diver.pos);
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
   const cargoUsed = () => cargo.reduce((s, it) => s + it.slots, 0);
-  const zoneName = (b: number) => L.zones[b];
+  const zoneName = (b: number) => L.zones[REGION.id][b];
   const markDirty = () => {
     dirty = true;
   };
   function save(): void {
     if (resetting) return;
-    S.gone = trash.goneIds();
+    RS.gone = trash.goneIds();
     S.species = [...species];
     writeSave(S);
     dirty = false;
@@ -174,7 +182,7 @@ function start(): void {
       const cleanerOk = species.has('cleaner');
       const cCost = cleanerCost(S.cleaners);
       const cMax = S.cleaners >= CLEANERS.max;
-      const netZone = (a: 'turtle' | 'dolphin') => zoneName(bandOf(NETS.find((n) => n.animal === a && !S.rescued[NETS.indexOf(n)])?.z ?? NETS.find((n) => n.animal === a)!.z));
+      const netZone = (a: 'turtle' | 'dolphin') => zoneName(bandOf(NETS.find((n) => n.animal === a && !RS.rescued[NETS.indexOf(n)])?.z ?? NETS.find((n) => n.animal === a)!.z));
       return [
         {
           act: 'cleaner',
@@ -202,9 +210,9 @@ function start(): void {
     return ANCHORS.map((a, i): Card => {
       const title = `⚓ ${zoneName(bandOf(a.z))}`;
       const desc = fmt(L.depth, { n: a.z });
-      if (i === S.anchor) return { act: `anchor:${i}`, title, desc, price: L.anchorHere, state: 'done' };
-      if (i <= S.anchorsOwned) return { act: `anchor:${i}`, title, desc, price: L.anchorGo, state: 'buy' };
-      const ready = i === S.anchorsOwned + 1 && bands[a.needBand] >= a.needClean;
+      if (i === RS.anchor) return { act: `anchor:${i}`, title, desc, price: L.anchorHere, state: 'done' };
+      if (i <= RS.anchorsOwned) return { act: `anchor:${i}`, title, desc, price: L.anchorGo, state: 'buy' };
+      const ready = i === RS.anchorsOwned + 1 && bands[a.needBand] >= a.needClean;
       if (!ready) {
         const need = fmt(L.anchorNeed, { zone: zoneName(a.needBand), pct: Math.round(a.needClean * 100) });
         return { act: `anchor:${i}`, title, desc, price: need, state: 'locked' };
@@ -237,14 +245,14 @@ function start(): void {
 
   function anchorAction(i: number): void {
     const a = ANCHORS[i];
-    if (i === S.anchor) return;
-    if (i > S.anchorsOwned) {
-      if (i !== S.anchorsOwned + 1 || bands[a.needBand] < a.needClean || S.coins < a.cost) return audio.play('deny');
+    if (i === RS.anchor) return;
+    if (i > RS.anchorsOwned) {
+      if (i !== RS.anchorsOwned + 1 || bands[a.needBand] < a.needClean || S.coins < a.cost) return audio.play('deny');
       S.coins -= a.cost;
-      S.anchorsOwned = i;
+      RS.anchorsOwned = i;
       audio.play('buy');
     }
-    S.anchor = i;
+    RS.anchor = i;
     deliverCargo();
     base = world.setBase(a.z);
     diver.place(0, a.z + 2.5);
@@ -282,7 +290,7 @@ function start(): void {
       };
     });
     const zones = bands.map((c, i) => ({ name: zoneName(i), clean: c }));
-    hud.showLog(true, entries, zones, fmt(L.logFound, { a: species.size, b: SPECIES.length }), resetArmed ? L.resetConfirm : L.reset);
+    hud.showLog(true, entries, zones, fmt(L.logFound, { a: foundHere(), b: SPECIES.length }), resetArmed ? L.resetConfirm : L.reset);
   }
   function closeModal(): void {
     if (modal === 'log') hud.showLog(false);
@@ -418,34 +426,34 @@ function start(): void {
     bands = trash.cleanliness();
     bands.forEach((b, i) => {
       const q = Math.floor(b * 4 + 1e-6);
-      while (S.milestones[i] < q) {
-        const m = ++S.milestones[i];
+      while (RS.milestones[i] < q) {
+        const m = ++RS.milestones[i];
         const bonus = milestoneBonus(i, m);
         S.coins += bonus;
         hud.toast(fmt(L.milestone, { zone: zoneName(i), pct: m * 25, text: L.milestoneText[m], n: bonus }), 3);
         if (m === 4) {
-          S.zoneDoneAt[i] = S.time;
+          RS.zoneDoneAt[i] = S.time;
           platform.happytime();
         }
         markDirty();
       }
     });
     for (const sp of SPECIES) if (sp.at !== null && bands[sp.band] >= sp.at) discover(sp);
-    const next = S.anchorsOwned + 1;
-    if (next < ANCHORS.length && next > S.anchorNotified && bands[ANCHORS[next].needBand] >= ANCHORS[next].needClean) {
-      S.anchorNotified = next;
+    const next = RS.anchorsOwned + 1;
+    if (next < ANCHORS.length && next > RS.anchorNotified && bands[ANCHORS[next].needBand] >= ANCHORS[next].needClean) {
+      RS.anchorNotified = next;
       hud.toast(L.anchorReady, 4);
       markDirty();
     }
-    if (!S.won && bands.every((b) => b >= 1)) {
-      S.won = true;
+    if (!RS.won && bands.every((b) => b >= 1)) {
+      RS.won = true;
       save();
       platform.happytime();
       audio.play('rescue');
       const m = Math.floor(S.time / 60);
       const time = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
       modal = 'win';
-      hud.showDialog(true, L.winTitle, fmt(L.winText, { n: S.delivered, s: species.size, t: SPECIES.length, time }), [
+      hud.showDialog(true, L.winTitle, fmt(L.winText, { n: S.delivered, s: foundHere(), t: SPECIES.length, time }), [
         { act: 'win:ok', label: L.winGo, primary: true },
       ]);
     }
@@ -453,7 +461,7 @@ function start(): void {
   }
 
   function rescue(i: number): void {
-    S.rescued[i] = true;
+    RS.rescued[i] = true;
     const p = nets.animalWorldPos(i, new THREE.Vector3());
     nets.setRescued(i);
     S.coins += NET_BONUS;
@@ -700,7 +708,7 @@ function start(): void {
     const paused = modal !== null || adPlaying;
     if (!paused) {
       S.time += dt;
-      S.zoneTime[bandOf(diver.pos.z)] += dt;
+      RS.zoneTime[bandOf(diver.pos.z)] += dt;
     }
     platform.gameplay(!paused);
 
@@ -725,7 +733,7 @@ function start(): void {
     const autoTarget = towing ? base : goTo ? goTo.pos : null;
     diver.update(dt, worldMove(iv), stats.speed, magnet, autoTarget, towing ? DOLPHIN.towSpeed : stats.speed, netBoost > 0);
     // Крізь станцію не пропливаємо
-    const scz = ANCHORS[S.anchor].z;
+    const scz = ANCHORS[RS.anchor].z;
     const sod = Math.hypot(diver.pos.x, diver.pos.z - scz);
     if (sod < STATION_RADIUS && sod > 1e-3) {
       diver.pos.x *= STATION_RADIUS / sod;
@@ -820,7 +828,7 @@ function start(): void {
       faint -= dt;
       if (faint <= 0.8 && !teleported) {
         teleported = true;
-        diver.place(0, ANCHORS[S.anchor].z + 2.5);
+        diver.place(0, ANCHORS[RS.anchor].z + 2.5);
         camYaw = 0;
         oxygen = stats.oxygen;
         placeCamera(-1);
@@ -902,10 +910,11 @@ function start(): void {
     return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
   };
   function debugText(): string {
-    const w = Math.max(...L.zones.map((z) => z.length));
-    const rows = L.zones.map((z, i) => {
-      const done = S.zoneDoneAt[i] ? `✓${hms(S.zoneDoneAt[i])}` : S.milestones[i] >= 4 ? '✓' : '';
-      return `${z.padEnd(w)} ${hms(S.zoneTime[i]).padStart(7)} ${String(Math.round(bands[i] * 100)).padStart(3)}% ${done.padStart(8)}`;
+    const zones = L.zones[REGION.id];
+    const w = Math.max(...zones.map((z) => z.length));
+    const rows = zones.map((z, i) => {
+      const done = RS.zoneDoneAt[i] ? `✓${hms(RS.zoneDoneAt[i])}` : RS.milestones[i] >= 4 ? '✓' : '';
+      return `${z.padEnd(w)} ${hms(RS.zoneTime[i]).padStart(7)} ${String(Math.round(bands[i] * 100)).padStart(3)}% ${done.padStart(8)}`;
     });
     return [`⏱ ${hms(S.time)}`, ...rows].join('\n');
   }

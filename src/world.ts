@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD, ANCHORS, clamp } from './config';
+import { WORLD, ANCHORS, REGION, clamp, type RegionId } from './config';
 import { model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
 
@@ -33,11 +33,19 @@ export function valueNoise(x: number, y: number): number {
   return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
 }
 
-/** Висота дна. Глибина зростає з відстанню від берега (z). */
+/** Рельєф кожного регіону. Глибина зростає з відстанню від берега (z). */
+const TERRAIN: Record<RegionId, (x: number, z: number) => number> = {
+  bay(x, z) {
+    let h = z < 0 ? -3.5 - z * 0.5 : -3.5 - z * 0.17;
+    const amp = 0.5 + clamp(z / 40, 0, 1) * 2;
+    h += valueNoise(x * 0.06, z * 0.06) * amp + valueNoise(x * 0.17 + 7, z * 0.17 + 3) * 0.6;
+    return h;
+  },
+};
+
+/** Висота дна в поточному регіоні; біля бічних меж дно круто здіймається. */
 export function heightAt(x: number, z: number): number {
-  let h = z < 0 ? -3.5 - z * 0.5 : -3.5 - z * 0.17;
-  const amp = 0.5 + clamp(z / 40, 0, 1) * 2;
-  h += valueNoise(x * 0.06, z * 0.06) * amp + valueNoise(x * 0.17 + 7, z * 0.17 + 3) * 0.6;
+  let h = TERRAIN[REGION.id](x, z);
   const edge = Math.abs(x) - (WORLD.halfWidth - 6);
   if (edge > 0) h += edge * edge * 0.15;
   return h;
@@ -116,14 +124,33 @@ export class GroundRing {
 
 // ---------- світ ----------
 
-const SAND = new THREE.Color(0xe0cb95);
-const DEEP_SAND = new THREE.Color(0x56717a);
-const ALGAE = new THREE.Color(0x7d8452);
-const DIRTY_TINT = new THREE.Color(0x8f927a);
+interface Palette {
+  sand: number;
+  deepSand: number;
+  algae: number;
+  /** Відтінок дна в брудній воді. */
+  dirtyTint: number;
+  fogDirty: number;
+  fogClean: number;
+  fogDeep: number;
+  /** На якій глибині пісок повністю стає «глибоким». */
+  deepAt: number;
+}
+
+const PALETTES: Record<RegionId, Palette> = {
+  bay: {
+    sand: 0xe0cb95,
+    deepSand: 0x56717a,
+    algae: 0x7d8452,
+    dirtyTint: 0x8f927a,
+    fogDirty: 0x41604a,
+    fogClean: 0x2a8db8,
+    fogDeep: 0x0a2236,
+    deepAt: 34,
+  },
+};
+
 const WHITE = new THREE.Color(0xffffff);
-const FOG_DIRTY = new THREE.Color(0x41604a);
-const FOG_CLEAN = new THREE.Color(0x2a8db8);
-const FOG_DEEP = new THREE.Color(0x0a2236);
 /** Точки прив'язки моделей (див. blender/build_models.py). */
 const CRANE_TIP = new THREE.Vector3(-3.2, 2.45, -1.6);
 const STATION_OUTLET = new THREE.Vector3(0.45, 2.0, -0.35);
@@ -144,6 +171,14 @@ export interface World {
 }
 
 export function createWorld(scene: THREE.Scene, rand: () => number): World {
+  const P = PALETTES[REGION.id];
+  const SAND = new THREE.Color(P.sand);
+  const DEEP_SAND = new THREE.Color(P.deepSand);
+  const ALGAE = new THREE.Color(P.algae);
+  const DIRTY_TINT = new THREE.Color(P.dirtyTint);
+  const FOG_DIRTY = new THREE.Color(P.fogDirty);
+  const FOG_CLEAN = new THREE.Color(P.fogClean);
+  const FOG_DEEP = new THREE.Color(P.fogDeep);
   const fog = scene.fog as THREE.FogExp2;
   const bg = scene.background as THREE.Color;
 
@@ -170,7 +205,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     const z = pos.getZ(i);
     const y = heightAt(x, z);
     pos.setY(i, y);
-    col.copy(SAND).lerp(DEEP_SAND, clamp(-y / 34, 0, 1));
+    col.copy(SAND).lerp(DEEP_SAND, clamp(-y / P.deepAt, 0, 1));
     const algae = clamp(valueNoise(x * 0.09 + 31, z * 0.09) * 1.6 - 0.4, 0, 0.55);
     col.lerp(ALGAE, algae * 0.6);
     const n = valueNoise(x * 0.7, z * 0.7) * 0.05 + valueNoise(x * 2.3, z * 2.3) * 0.03;

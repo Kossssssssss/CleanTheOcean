@@ -2,7 +2,8 @@ import type { SpeciesId, UpgradeId } from './config';
 
 const uk = {
   title: 'Clean the Ocean',
-  zones: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
+  regions: { bay: 'Бухта' },
+  zones: { bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'] },
   zoneClean: '{zone} · чисто {pct}%',
   depth: '{n} м',
   hintKeys: 'Пливи: WASD · огляд: права кнопка миші або Q/R · колесо — зум',
@@ -82,7 +83,8 @@ type Dict = typeof uk;
 
 const en: Dict = {
   title: 'Clean the Ocean',
-  zones: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
+  regions: { bay: 'The Bay' },
+  zones: { bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'] },
   zoneClean: '{zone} · {pct}% clean',
   depth: '{n} m',
   hintKeys: 'Swim: WASD · look: right mouse or Q/R · wheel: zoom',

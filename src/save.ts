@@ -1,4 +1,4 @@
-import { ANCHORS, BAND_COUNT, NETS, type Levels, type SpeciesId } from './config';
+import { BAND_COUNT, REGIONS, REGION_IDS, type Levels, type RegionId, type SpeciesId } from './config';
 import { platform } from './platform';
 
 // Ключ більше не міняємо: новий ключ = скинутий прогрес у всіх гравців.
@@ -6,61 +6,105 @@ import { platform } from './platform';
 const KEY = 'clean-ocean-save-v3';
 
 /** Версія формату збереження. Старі збереження без поля `version` — це версія 1. */
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export type RawSave = Record<string, any>;
 
-/**
- * MIGRATIONS[n] переводить сирі дані з версії n у версію n + 1. Приклад для регіонів:
- *   1: (d) => ({ ...d, regions: { bay: { gone: d.gone, rescued: d.rescued } } }),
- */
-const MIGRATIONS: Record<number, (d: RawSave) => RawSave> = {};
+/** Поля, що з версії 2 зберігаються окремо для кожного регіону. */
+const REGION_KEYS = ['anchor', 'anchorsOwned', 'anchorNotified', 'gone', 'rescued', 'milestones', 'won', 'zoneTime', 'zoneDoneAt'] as const;
 
-export interface SaveData {
-  version: number;
-  coins: number;
-  levels: Levels;
-  cleaners: number;
+/** MIGRATIONS[n] переводить сирі дані з версії n у версію n + 1. */
+const MIGRATIONS: Record<number, (d: RawSave) => RawSave> = {
+  // v1 → v2: одна бухта → регіони; прогрес бухти переїжджає в regions.bay
+  1: (d) => {
+    const bay: RawSave = {};
+    const rest: RawSave = { ...d };
+    for (const k of REGION_KEYS) {
+      if (k in d) bay[k] = d[k];
+      delete rest[k];
+    }
+    return { ...rest, region: 'bay', regions: { bay } };
+  },
+};
+
+/** Прогрес у конкретному регіоні. */
+export interface RegionSave {
   anchor: number;
   anchorsOwned: number;
   /** Найдальший якір, про який уже сказали гравцю. */
   anchorNotified: number;
   gone: number[];
   rescued: boolean[];
-  species: SpeciesId[];
   milestones: number[];
-  muted: boolean;
   won: boolean;
-  delivered: number;
-  time: number;
-  tutorial: number;
   /** Скільки секунд гри водолаз провів у кожній зоні. */
   zoneTime: number[];
   /** На якій секунді гри зону очищено на 100% (0 — ще ні). */
   zoneDoneAt: number[];
 }
 
-export function defaultSave(): SaveData {
+export interface SaveData {
+  version: number;
+  /** Регіон, у якому зараз човен. */
+  region: RegionId;
+  coins: number;
+  levels: Levels;
+  cleaners: number;
+  species: SpeciesId[];
+  muted: boolean;
+  delivered: number;
+  time: number;
+  tutorial: number;
+  regions: Partial<Record<RegionId, RegionSave>>;
+}
+
+export function defaultRegionSave(id: RegionId): RegionSave {
   return {
-    version: SAVE_VERSION,
-    coins: 0,
-    levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0 },
-    cleaners: 0,
     anchor: 0,
     anchorsOwned: 0,
     anchorNotified: 0,
     gone: [],
-    rescued: NETS.map(() => false),
-    species: [],
+    rescued: REGIONS[id].nets.map(() => false),
     milestones: new Array(BAND_COUNT).fill(0),
-    muted: false,
     won: false,
-    delivered: 0,
-    time: 0,
-    tutorial: 0,
     zoneTime: new Array(BAND_COUNT).fill(0),
     zoneDoneAt: new Array(BAND_COUNT).fill(0),
   };
+}
+
+export function defaultSave(): SaveData {
+  return {
+    version: SAVE_VERSION,
+    region: 'bay',
+    coins: 0,
+    levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0 },
+    cleaners: 0,
+    species: [],
+    muted: false,
+    delivered: 0,
+    time: 0,
+    tutorial: 0,
+    regions: { bay: defaultRegionSave('bay') },
+  };
+}
+
+/** Прогрес регіону; якщо гравець там ще не був — створює порожній. */
+export function regionSave(s: SaveData, id: RegionId): RegionSave {
+  return (s.regions[id] ??= defaultRegionSave(id));
+}
+
+/** Дотягнути сирі дані регіону до поточного конфігу (кількість сіток, якорів, поясів). */
+function normalizeRegion(id: RegionId, d: RawSave): RegionSave {
+  const base = defaultRegionSave(id);
+  const r: RegionSave = { ...base, ...d };
+  r.gone = Array.isArray(d.gone) ? d.gone.filter((n: unknown) => typeof n === 'number') : [];
+  r.rescued = base.rescued.map((_, i) => !!d.rescued?.[i]);
+  r.milestones = base.milestones.map((_, i) => d.milestones?.[i] ?? 0);
+  r.zoneTime = base.zoneTime.map((_, i) => d.zoneTime?.[i] ?? 0);
+  r.zoneDoneAt = base.zoneDoneAt.map((_, i) => d.zoneDoneAt?.[i] ?? 0);
+  r.anchorsOwned = Math.min(r.anchorsOwned, REGIONS[id].anchors.length - 1);
+  r.anchor = Math.min(r.anchor, r.anchorsOwned);
+  return r;
 }
 
 const versionOf = (d: RawSave): number => (typeof d.version === 'number' ? d.version : 1);
@@ -92,13 +136,13 @@ export function loadSave(): SaveData | null {
     return null;
   }
   const base = defaultSave();
-  const s: SaveData = { ...base, ...d, levels: { ...base.levels, ...d.levels }, version: Math.max(SAVE_VERSION, versionOf(d)) };
-  s.rescued = NETS.map((_, i) => !!d.rescued?.[i]);
-  s.milestones = base.milestones.map((_, i) => d.milestones?.[i] ?? 0);
-  s.zoneTime = base.zoneTime.map((_, i) => d.zoneTime?.[i] ?? 0);
-  s.zoneDoneAt = base.zoneDoneAt.map((_, i) => d.zoneDoneAt?.[i] ?? 0);
-  s.anchorsOwned = Math.min(s.anchorsOwned, ANCHORS.length - 1);
-  s.anchor = Math.min(s.anchor, s.anchorsOwned);
+  const s: SaveData = { ...base, ...d, levels: { ...base.levels, ...d.levels }, version: Math.max(SAVE_VERSION, versionOf(d)), regions: {} };
+  // Невідомі (новіші) регіони лишаємо як є, щоб не загубити їх при записі
+  for (const [id, r] of Object.entries(d.regions ?? {})) {
+    s.regions[id as RegionId] = id in REGIONS ? normalizeRegion(id as RegionId, r as RawSave) : (r as RegionSave);
+  }
+  if (!REGION_IDS.includes(s.region)) s.region = 'bay';
+  regionSave(s, s.region);
   return s;
 }
 

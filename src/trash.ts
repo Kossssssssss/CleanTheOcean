@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD, BAND_COUNT, bandOf } from './config';
+import { WORLD, BAND_COUNT, REGION, bandOf } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
@@ -93,7 +93,7 @@ export class TrashField {
   private readonly glintGeo: THREE.BufferGeometry;
   private readonly glintMat: THREE.ShaderMaterial;
 
-  constructor(scene: THREE.Scene, rand: () => number, count = 260) {
+  constructor(scene: THREE.Scene, rand: () => number, count = REGION.trashCount) {
     const perKind = KINDS.map(() => 0);
     const e = new THREE.Euler();
     for (let i = 0; i < count; i++) {

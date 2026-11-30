@@ -1,11 +1,8 @@
 import * as THREE from 'three';
-import { WORLD, BAND_LEN } from './config';
+import { WORLD, BAND_LEN, REGION } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
 import { patchMaterial } from './water';
-
-/** Скільки медуз у кожному поясі: у брудній воді вони розмножуються. */
-const PER_BAND = [0, 4, 6, 6];
 
 interface Jelly {
   hx: number;
@@ -36,7 +33,7 @@ export class Jellies {
   private t = 0;
 
   constructor(scene: THREE.Scene, rand: () => number) {
-    PER_BAND.forEach((n, band) => {
+    REGION.jellies.forEach((n, band) => {
       for (let i = 0; i < n; i++) {
         const hx = (rand() * 2 - 1) * (WORLD.halfWidth - 10);
         const hz = band * BAND_LEN + 5 + rand() * (BAND_LEN - 10);

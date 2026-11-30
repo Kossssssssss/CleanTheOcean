@@ -1,9 +1,7 @@
 // Усі числа для підкручування балансу — тут.
 
-export const WORLD = {
-  halfWidth: 38,
+const BASE_WORLD = {
   minZ: -6,
-  maxZ: 180,
   baseRadius: 6,
   /** Водолаз не піднімається вище за цю висоту (поверхня = 0). */
   surfaceY: -0.8,
@@ -12,7 +10,6 @@ export const WORLD = {
 };
 
 export const BAND_COUNT = 4;
-export const BAND_LEN = WORLD.maxZ / BAND_COUNT;
 
 export function clamp(v: number, a: number, b: number): number {
   return v < a ? a : v > b ? b : v;
@@ -92,12 +89,6 @@ export interface AnchorDef {
   needClean: number;
 }
 
-export const ANCHORS: AnchorDef[] = [
-  { z: 0, cost: 0, needBand: -1, needClean: 0 },
-  { z: 48, cost: 50, needBand: 0, needClean: 0.5 },
-  { z: 93, cost: 140, needBand: 1, needClean: 0.5 },
-  { z: 137, cost: 280, needBand: 2, needClean: 0.5 },
-];
 
 // ---------- сітки-примари з тваринами ----------
 
@@ -109,12 +100,6 @@ export interface NetDef {
   animal: Animal;
 }
 
-export const NETS: NetDef[] = [
-  { x: -10, z: 62, animal: 'turtle' },
-  { x: 12, z: 80, animal: 'turtle' },
-  { x: -6, z: 112, animal: 'dolphin' },
-  { x: 10, z: 158, animal: 'turtle' },
-];
 
 export const NET_BONUS = 30;
 export const milestoneBonus = (band: number, quarter: number) => (band + 1) * 8 * quarter;
@@ -158,7 +143,7 @@ export interface SpeciesDef {
   color: number;
 }
 
-export const SPECIES: SpeciesDef[] = [
+const BAY_SPECIES: SpeciesDef[] = [
   { id: 'sardine', band: 0, at: 0.1, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 2, scale: 0.5, height: 2 } },
   { id: 'cleaner', band: 0, at: 0.3, color: 0x3aa0ff },
   { id: 'clown', band: 0, at: 0.45, color: 0xff7a1a, look: { model: 'fish_clown', behavior: 'wander', count: 10, groups: 5, scale: 0.55, height: 1.1 } },
@@ -173,3 +158,70 @@ export const SPECIES: SpeciesDef[] = [
   { id: 'sunfish', band: 3, at: 0.55, color: 0xb8b3a6, look: { model: 'sunfish', behavior: 'wander', count: 3, groups: 3, scale: 1, height: 3 } },
   { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
 ];
+
+// ---------- регіони ----------
+// Кожне море — окрема мапа зі своїм рельєфом (world.ts), сміттям, якорями, сітками й видами.
+// Монети, спорядження й знайдені види — спільні; решта прогресу зберігається окремо для кожного регіону.
+
+export type RegionId = 'bay';
+
+export interface RegionDef {
+  id: RegionId;
+  /** Seed генерації: від нього залежать id сміття у збереженнях — після релізу не міняти. */
+  seed: number;
+  halfWidth: number;
+  maxZ: number;
+  trashCount: number;
+  /** Скільки медуз у кожному поясі: у брудній воді вони розмножуються. */
+  jellies: number[];
+  anchors: AnchorDef[];
+  nets: NetDef[];
+  species: SpeciesDef[];
+  /** Умова відкриття: чистота іншого регіону (середня по поясах). null — відкритий одразу. */
+  unlock: { region: RegionId; clean: number } | null;
+}
+
+export const REGIONS: Record<RegionId, RegionDef> = {
+  bay: {
+    id: 'bay',
+    seed: 1337,
+    halfWidth: 38,
+    maxZ: 180,
+    trashCount: 260,
+    jellies: [0, 4, 6, 6],
+    anchors: [
+      { z: 0, cost: 0, needBand: -1, needClean: 0 },
+      { z: 48, cost: 50, needBand: 0, needClean: 0.5 },
+      { z: 93, cost: 140, needBand: 1, needClean: 0.5 },
+      { z: 137, cost: 280, needBand: 2, needClean: 0.5 },
+    ],
+    nets: [
+      { x: -10, z: 62, animal: 'turtle' },
+      { x: 12, z: 80, animal: 'turtle' },
+      { x: -6, z: 112, animal: 'dolphin' },
+      { x: 10, z: 158, animal: 'turtle' },
+    ],
+    species: BAY_SPECIES,
+    unlock: null,
+  },
+};
+
+export const REGION_IDS = Object.keys(REGIONS) as RegionId[];
+
+// Дані поточного регіону. Це live-прив'язки ES-модулів: після useRegion() їх бачать усі модулі.
+export let REGION: RegionDef = REGIONS.bay;
+export let WORLD = { ...BASE_WORLD, halfWidth: REGION.halfWidth, maxZ: REGION.maxZ };
+export let BAND_LEN = WORLD.maxZ / BAND_COUNT;
+export let ANCHORS: AnchorDef[] = REGION.anchors;
+export let NETS: NetDef[] = REGION.nets;
+export let SPECIES: SpeciesDef[] = REGION.species;
+
+/** Зробити регіон поточним. Викликати до створення світу. */
+export function useRegion(id: RegionId): void {
+  REGION = REGIONS[id];
+  WORLD = { ...BASE_WORLD, halfWidth: REGION.halfWidth, maxZ: REGION.maxZ };
+  BAND_LEN = WORLD.maxZ / BAND_COUNT;
+  ANCHORS = REGION.anchors;
+  NETS = REGION.nets;
+  SPECIES = REGION.species;
+}
