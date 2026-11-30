@@ -3,6 +3,7 @@ import { WORLD, ANCHORS, REGION, REGIONS, clamp, type RegionId } from './config'
 import { model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
 import { inWreck, pilings, wreckLocal } from './wreck';
+import { CulledMesh } from './cull';
 
 // ---------- випадковість і шум ----------
 
@@ -311,7 +312,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const d = new THREE.Object3D();
   for (const name of ['rock_a', 'rock_b']) {
     const count = REGION.rocks ?? 45;
-    const rocks = new THREE.InstancedMesh(model(name), rockMat, count);
+    const rocks = new CulledMesh(model(name), rockMat, count);
     for (let i = 0; i < count; i++) {
       const x = (rand() * 2 - 1) * (WORLD.halfWidth - 2);
       let z = WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ);

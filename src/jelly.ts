@@ -3,6 +3,7 @@ import { WORLD, BAND_LEN, REGION } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
 import { patchMaterial } from './water';
+import { CulledMesh } from './cull';
 
 interface Jelly {
   hx: number;
@@ -62,8 +63,7 @@ export class Jellies {
       }),
       { swim: 'jelly', amp: 0.12 },
     );
-    this.mesh = new THREE.InstancedMesh(model('jelly'), mat, this.list.length);
-    this.mesh.frustumCulled = false;
+    this.mesh = new CulledMesh(model('jelly'), mat, this.list.length);
     scene.add(this.mesh);
   }
 

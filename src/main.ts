@@ -52,6 +52,7 @@ import { Bubbles } from './bubbles';
 import { Salvage } from './salvage';
 import { clearOf, collide, inWreck } from './wreck';
 import { updateView, view } from './view';
+import { cullInstances } from './cull';
 
 document.documentElement.lang = lang;
 document.title = L.title;
@@ -83,7 +84,9 @@ function start(): void {
   updateView(app);
 
   const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+  // Найвища роздільність; якщо кадри не встигають, adaptResolution() її знижує (див. нижче)
+  const PR_MAX = Math.min(devicePixelRatio, isTouch ? 1.5 : 2);
+  renderer.setPixelRatio(PR_MAX);
   renderer.setSize(view.w, view.h);
   app.appendChild(renderer.domElement);
 
@@ -592,6 +595,10 @@ function start(): void {
   const CAM_ORBIT_MIN = 0.12; // нижче камера вже не опускається, лише дивиться вгору
   const CAM_MIN_PITCH = 0.64; // на мілині над головою мало води — нижче не опускаємо, а підсуваємо ближче
   const CAM_CEIL = -0.4; // не виринати над водою
+  // Палець проходить небагато пікселів, тож на телефоні чутливість залежить від розміру екрана
+  // (провести через усю праву половину ≈ 230°), а інерція менша — камера одразу йде за пальцем
+  const CAM_TURN = isTouch ? 22 : 8;
+  const CAM_FOLLOW = isTouch ? 24 : 14;
   let camYaw = 0; // куди повернув гравець
   let camYawShown = 0; // плавно доганяє camYaw
   let camPitch = 0.72;
@@ -607,8 +614,8 @@ function start(): void {
     const snap = dt < 0;
     const ease = (rate: number) => (snap ? 1 : 1 - Math.exp(-dt * rate));
     // Поворот і нахил з інерцією: ривки миші й клавіш Q/R згладжуються
-    camYawShown = wrapAngle(camYawShown + wrapAngle(camYaw - camYawShown) * ease(8));
-    camPitchShown += (camPitch - camPitchShown) * ease(8);
+    camYawShown = wrapAngle(camYawShown + wrapAngle(camYaw - camYawShown) * ease(CAM_TURN));
+    camPitchShown += (camPitch - camPitchShown) * ease(CAM_TURN);
     const pitch = camPitchShown;
     // Трохи наперед по ходу руху — видно, куди пливеш
     if (snap) camAhead.set(0, 0, 0);
@@ -635,7 +642,7 @@ function start(): void {
     [camWanted.x, camWanted.z] = clearOf(camWanted.x, camWanted.z, 0.6, false); // не всередині палі причалу
     camWanted.y = Math.min(camWanted.y, CAM_CEIL);
     camWanted.y = Math.max(camWanted.y, heightAt(camWanted.x, camWanted.z) + 0.8);
-    camera.position.lerp(camWanted, ease(14));
+    camera.position.lerp(camWanted, ease(CAM_FOLLOW));
     // Центр екрана (приціл) — точка на дні попереду водолаза; що нижче камера, то далі. Водолаз — трохи нижче центру.
     const aim = 1.2 + 2.2 / Math.tan(Math.max(pitch, CAM_LOOK_FLOOR));
     camLook.set(camFocus.x + fx * aim, camFocus.y - 0.9, camFocus.z + fz * aim);
@@ -850,9 +857,9 @@ function start(): void {
     const towing = helpers.towing;
     input.enabled = !paused && faint <= 0 && !towing;
     const look = input.takeLook();
-    if (look.x) camYaw = wrapAngle(camYaw - look.x * 0.005);
+    if (look.x) camYaw = wrapAngle(camYaw - look.x * (isTouch ? 8 / view.w : 0.005));
     // Мишку вперед — дивимось вище, аж до поверхні води; на себе — згори на дно
-    if (look.y) camPitch = clamp(camPitch + look.y * 0.004, CAM_PITCH_MIN, CAM_PITCH_MAX);
+    if (look.y) camPitch = clamp(camPitch + look.y * (isTouch ? 3 / view.h : 0.004), CAM_PITCH_MIN, CAM_PITCH_MAX);
     const turn = input.turn;
     if (turn && !paused) camYaw = wrapAngle(camYaw - turn * dt * 2);
     const zoom = input.takeZoom();
@@ -1035,6 +1042,8 @@ function start(): void {
     life.update(dt, bands, (id) => species.has(id));
     world.update(dt, camera, c, depth);
     placeCamera(dt);
+    // Відеокарті — лише видимі екземпляри; далі за ~2.4/густину туман ховає все
+    cullInstances(camera, Math.min(camera.far, 2.4 / (scene.fog as THREE.FogExp2).density));
     updateArrow(dt, full);
 
     hud.showShop(atBase && live);
@@ -1096,11 +1105,76 @@ function start(): void {
     return [`⏱ ${hms(S.time)} · ${L.regions[REGION.id]}`, ...rows].join('\n');
   }
 
+  // ---------- плавність: якщо кадри не встигають, знижуємо роздільність ----------
+  // Середній FPS міряємо за ~1.5 с. Нижче 50 — зменшуємо pixelRatio на крок. Якщо легше не стало (впираємось
+  // не в пікселі, а в процесор чи ліміт екрана), повертаємо як було й нижче не йдемо. Після 20 с плавної гри
+  // пробуємо крок угору (сцени бувають легші); почало гальмувати — повертаємо й вище не пробуємо.
+  const PR_MIN = Math.min(PR_MAX, isTouch ? 0.7 : 0.8);
+  let prFloor = PR_MIN;
+  let prCeil = PR_MAX;
+  let perfT = 0;
+  let perfN = 0;
+  let perfSkip = 3; // перші секунди — компіляція шейдерів і завантаження, не міряємо
+  let smoothFor = 0;
+  let tried: { from: number; fps: number } | null = null;
+  const setPixelRatio = (p: number) => {
+    renderer.setPixelRatio(p);
+    resize();
+    perfSkip = 0.5;
+    perfT = perfN = 0;
+  };
+  function adaptResolution(raw: number): void {
+    if (raw > 0.25) {
+      perfT = perfN = 0; // вкладка спала чи довгий ривок — не рахуємо
+      return;
+    }
+    if (perfSkip > 0) {
+      perfSkip -= raw;
+      return;
+    }
+    perfT += raw;
+    perfN++;
+    if (perfT < 1.5) return;
+    const fps = perfN / perfT;
+    perfT = perfN = 0;
+    const pr = renderer.getPixelRatio();
+    if (tried) {
+      const t = tried;
+      tried = null;
+      if (pr < t.from && fps < t.fps * 1.08) {
+        prFloor = t.from;
+        return setPixelRatio(t.from);
+      }
+      if (pr > t.from && fps < 50) {
+        prCeil = t.from;
+        return setPixelRatio(t.from);
+      }
+    }
+    if (fps < 50 && pr > prFloor) {
+      tried = { from: pr, fps };
+      smoothFor = 0;
+      setPixelRatio(Math.max(prFloor, pr * 0.8));
+    } else if (fps >= 57) {
+      smoothFor += 1.5;
+      if (smoothFor >= 20 && pr < prCeil) {
+        tried = { from: pr, fps };
+        smoothFor = 0;
+        setPixelRatio(Math.min(prCeil, pr / 0.8));
+      }
+    } else smoothFor = 0;
+  }
+
+  // Шейдери всіх матеріалів — одразу, ще під заставкою: інакше те, що на старті поза кадром (див. cull.ts),
+  // компілювалось би посеред гри, коли вперше потрапить у кадр, — помітний ривок
+  renderer.compile(scene, camera);
+
   const clock = new THREE.Timer();
   let first = true;
   renderer.setAnimationLoop(() => {
     clock.update();
-    const dt = Math.min(clock.getDelta(), 0.05);
+    const raw = clock.getDelta();
+    const dt = Math.min(raw, 0.05);
+    adaptResolution(raw);
     frame(dt);
     renderer.render(scene, camera);
     if (first) {
@@ -1110,7 +1184,7 @@ function start(): void {
     fpsFrames++;
     fpsTime += dt;
     if (fpsTime >= 0.5) {
-      hud.setFps(`${Math.round(fpsFrames / fpsTime)} FPS · ${renderer.info.render.calls} dc`);
+      hud.setFps(`${Math.round(fpsFrames / fpsTime)} FPS · ${renderer.info.render.calls} dc · ×${renderer.getPixelRatio().toFixed(2)}`);
       if (DEBUG) hud.setDebug(debugText());
       fpsFrames = 0;
       fpsTime = 0;

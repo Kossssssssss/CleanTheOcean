@@ -4,6 +4,7 @@ import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial, type PatchOpts } from './water';
 import { inWreck } from './wreck';
+import { CulledMesh } from './cull';
 
 const CORAL_COLORS = [0xff6f91, 0xff9f43, 0xb084f5, 0xffd166, 0x3dd6c4, 0xff5e5e];
 const DEAD = new THREE.Color(0x8d8a80);
@@ -142,9 +143,7 @@ export class Life {
     }
     const mat = modelMaterial({ caustics: true }, { side: THREE.DoubleSide });
     geos.forEach((g, i) => {
-      const m = new THREE.InstancedMesh(g, mat, Math.max(1, perMesh[i]));
-      m.count = perMesh[i];
-      m.frustumCulled = false;
+      const m = new CulledMesh(g, mat, perMesh[i]);
       m.setColorAt(0, DEAD); // створює instanceColor
       this.coralMeshes.push(m);
       scene.add(m);
@@ -157,8 +156,7 @@ export class Life {
       { caustics: true, ...SWIM[L.model] },
       { emissive: L.glow ?? 0x000000, emissiveIntensity: L.glow ? 0.6 : 0 },
     );
-    const mesh = new THREE.InstancedMesh(model(L.model), mat, L.count);
-    mesh.frustumCulled = false;
+    const mesh = new CulledMesh(model(L.model), mat, L.count);
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < L.count; i++) mesh.setMatrixAt(i, zero);
     scene.add(mesh);
@@ -246,8 +244,7 @@ export class Life {
     for (const k of kinds) {
       if (!k.count) continue;
       const mat = modelMaterial({ caustics: true, ...k.sway }, { side: THREE.DoubleSide });
-      const mesh = new THREE.InstancedMesh(model(k.name), mat, k.count);
-      mesh.frustumCulled = false;
+      const mesh = new CulledMesh(model(k.name), mat, k.count);
       const bands: number[] = [];
       let cx = 0;
       let cz = 0;

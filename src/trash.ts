@@ -4,6 +4,7 @@ import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
 import { clearOf } from './wreck';
+import { CulledMesh } from './cull';
 
 interface TrashStats {
   slots: number;
@@ -165,9 +166,7 @@ export class TrashField {
     const mat = modelMaterial({ caustics: true }, { emissive: 0x2a2a2a });
     const oilMat = modelMaterial({ caustics: false }, { transparent: true, opacity: 0.9 });
     this.kinds.forEach((k, i) => {
-      const m = new THREE.InstancedMesh(model(k.model), k.special === 'oil' ? oilMat : mat, Math.max(1, perKind[i]));
-      m.count = perKind[i];
-      m.frustumCulled = false; // інстанси рухаються — не довіряємо кешованій сфері
+      const m = new CulledMesh(model(k.model), k.special === 'oil' ? oilMat : mat, perKind[i]);
       if (k.tints) for (let j = 0; j < perKind[i]; j++) m.setColorAt(j, new THREE.Color(k.tints[j % k.tints.length]));
       this.meshes.push(m);
       scene.add(m);

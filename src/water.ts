@@ -47,35 +47,65 @@ THREE.ShaderChunk.fog_fragment = /* glsl */ `
   gl_FragColor.rgb = mix( gl_FragColor.rgb, fogCol, fogFactor );
 #endif`;
 
-// ---------- каустики (власна реалізація: межі комірок Вороного) ----------
-const CAUSTICS_GLSL = /* glsl */ `
-vec2 cHash(vec2 p) {
-  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-  return fract(sin(p) * 43758.5453);
-}
-float cCells(vec2 p, float t) {
-  vec2 ip = floor(p);
-  vec2 fp = fract(p);
-  float d1 = 8.0;
-  float d2 = 8.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 g = vec2(float(x), float(y));
-      vec2 o = cHash(ip + g);
-      o = 0.5 + 0.42 * sin(t + 6.2831 * o);
-      float d = length(g + o - fp);
-      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+// ---------- каустики (межі комірок Вороного) ----------
+// Рахувати Вороного в кожному пікселі дорого (десятки sin на піксель) — на телефонах це з'їдало більшість кадру.
+// Тож відстань до межі комірок рахуємо один раз у безшовну текстуру, а в шейдері лише читаємо її двома шарами,
+// що повільно пливуть у різні боки й трохи хвилюються. Зберігаємо саме відстань, а не готовий малюнок,
+// тож лінії лишаються різкими навіть зблизька.
+const C_CELLS = 8; // комірок на сторону текстури
+const C_SIZE = 256;
+const C_RANGE = 0.4; // яку відстань (у комірках) вміщує 0…255
+
+function makeCausticTexture(): THREE.DataTexture {
+  let seed = 0x2f6b1d;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const pts = Float32Array.from({ length: C_CELLS * C_CELLS * 2 }, () => 0.08 + 0.84 * rnd());
+  const wrap = (v: number) => ((v % C_CELLS) + C_CELLS) % C_CELLS;
+  const data = new Uint8Array(C_SIZE * C_SIZE);
+  const k = C_CELLS / C_SIZE;
+  for (let y = 0; y < C_SIZE; y++) {
+    for (let x = 0; x < C_SIZE; x++) {
+      const px = (x + 0.5) * k;
+      const py = (y + 0.5) * k;
+      const ix = Math.floor(px);
+      const iy = Math.floor(py);
+      let d1 = 8;
+      let d2 = 8;
+      for (let gy = -1; gy <= 1; gy++) {
+        for (let gx = -1; gx <= 1; gx++) {
+          const j = (wrap(iy + gy) * C_CELLS + wrap(ix + gx)) * 2;
+          const d = Math.hypot(ix + gx + pts[j] - px, iy + gy + pts[j + 1] - py);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+          } else if (d < d2) d2 = d;
+        }
+      }
+      data[y * C_SIZE + x] = Math.min(255, Math.round(((d2 - d1) / C_RANGE) * 255));
     }
   }
-  return d2 - d1;
+  const tex = new THREE.DataTexture(data, C_SIZE, C_SIZE, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+let causticTex: THREE.DataTexture | null = null;
+
+const CAUSTICS_GLSL = /* glsl */ `
+uniform sampler2D uCausticTex;
+float cCells(vec2 p) {
+  return texture2D(uCausticTex, p * ${(1 / C_CELLS).toFixed(4)}).r * ${C_RANGE.toFixed(2)};
 }
 float caustics(vec2 p, float t) {
   p += 0.35 * vec2(sin(p.y * 0.7 + t * 0.6), cos(p.x * 0.6 - t * 0.5));
-  float a = 1.0 - smoothstep(0.0, 0.16, cCells(p * 0.45, t * 0.8));
+  float a = 1.0 - smoothstep(0.0, 0.16, cCells(p * 0.45 + t * vec2(0.11, 0.07)));
 #ifdef CAUSTIC_LQ
   return a * a;
 #else
-  float b = 1.0 - smoothstep(0.0, 0.16, cCells(p * 0.62 + 7.3, t * 1.05 + 2.0));
+  float b = 1.0 - smoothstep(0.0, 0.16, cCells(p * 0.62 + 7.3 + t * vec2(-0.08, 0.13)));
   return a * a * 0.7 + b * b * 0.5 + a * b * 0.6;
 #endif
 }`;
@@ -128,6 +158,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = WATER.time;
     sh.uniforms.uCaustic = WATER.caustic;
+    if (o.caustics) sh.uniforms.uCausticTex = { value: (causticTex ??= makeCausticTexture()) };
     sh.uniforms.uSwAmp = { value: o.amp ?? 0.1 };
     sh.uniforms.uSwFreq = { value: o.freq ?? 8 };
     sh.uniforms.uSwLen = { value: o.len ?? 0.6 };
