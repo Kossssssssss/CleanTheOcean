@@ -1,0 +1,958 @@
+import './style.css';
+import * as THREE from 'three';
+import {
+  WORLD,
+  UPGRADES,
+  ANCHORS,
+  NETS,
+  SPECIES,
+  CLEANERS,
+  NET_BONUS,
+  bandOf,
+  cleanlinessAt,
+  cleanerCost,
+  milestoneBonus,
+  oxygenDrain,
+  speciesBonus,
+  statsFor,
+  HAND,
+  AD_NET,
+  DOLPHIN,
+  upgradeCost,
+  type SpeciesDef,
+  type SpeciesId,
+  type UpgradeId,
+} from './config';
+import { L, fmt, lang } from './i18n';
+import { platform } from './platform';
+import { audio } from './audio';
+import { clearSave, defaultSave, loadSave, writeSave } from './save';
+import { createWorld, heightAt, mulberry32, STATION_RADIUS } from './world';
+import { Diver } from './diver';
+import { Input } from './input';
+import { TrashField, type TrashItem } from './trash';
+import { Life } from './life';
+import { Helpers, type HelperOut } from './helpers';
+import { Nets } from './nets';
+import { Jellies } from './jelly';
+import { Hud, type Card, type ShopTab } from './hud';
+import { loadModels } from './assets';
+import { WATER, setWaterQuality } from './water';
+import { Bubbles } from './bubbles';
+
+document.documentElement.lang = lang;
+document.title = L.title;
+
+void platform
+  .init()
+  .catch(() => undefined)
+  .then(() => {
+    platform.loadingStart();
+    return loadModels();
+  })
+  .then(start)
+  .catch((e: unknown) => {
+    console.error(e);
+    const el = document.getElementById('loading');
+    if (el) el.textContent = 'Failed to load the game. Please reload.';
+  });
+
+function start(): void {
+  document.getElementById('loading')?.remove();
+  const app = document.getElementById('app')!;
+  const isTouch = matchMedia('(pointer: coarse)').matches;
+  setWaterQuality(isTouch);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
+  renderer.setSize(innerWidth, innerHeight);
+  app.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0x41604a, 0.05);
+  scene.background = new THREE.Color(0x41604a);
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 170);
+
+  // Порядок створення важливий: від нього залежить seed і, отже, id сміття у збереженнях
+  const rand = mulberry32(1337);
+  const world = createWorld(scene, rand);
+  const trash = new TrashField(scene, rand);
+  const life = new Life(scene, rand);
+  const jellies = new Jellies(scene, rand);
+  const nets = new Nets(scene);
+  const helpers = new Helpers(scene);
+  const diver = new Diver(scene);
+  const bubbles = new Bubbles(scene);
+  const input = new Input(renderer.domElement, app);
+  const hud = new Hud(app);
+
+  // Стрілка-підказка над водолазом
+  const arrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.2, 0.55, 8).rotateX(Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0, depthTest: false, fog: false }),
+  );
+  arrow.renderOrder = 10;
+  scene.add(arrow);
+  const arrowMat = arrow.material;
+
+  // ---------- стан ----------
+  const S = loadSave() ?? defaultSave();
+  const fresh = S.time === 0 && S.delivered === 0;
+  const species = new Set<SpeciesId>(S.species);
+  let stats = statsFor(S.levels);
+  let oxygen = stats.oxygen;
+  const cargo: TrashItem[] = [];
+  let lostHaul: TrashItem[] = [];
+  let faint = 0;
+  let teleported = false;
+  let lowWarned = false;
+  let fullWarned = false;
+  let modal: 'log' | 'faint' | 'win' | null = null;
+  let adPlaying = false;
+  let resetArmed = false;
+  let resetting = false;
+  let dirty = false;
+  let sinceSave = 0;
+  let progressDirty = true;
+  let bands = trash.cleanliness();
+  let base = world.setBase(ANCHORS[S.anchor].z);
+  const out: HelperOut = { toDiver: [], delivered: [] };
+
+  trash.markGone(S.gone);
+  bands = trash.cleanliness();
+  S.rescued.forEach((r, i) => {
+    if (!r) return;
+    nets.setRescued(i);
+    const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
+    if (NETS[i].animal === 'turtle') helpers.addTurtle(p);
+    else helpers.addDolphin(p);
+  });
+  diver.place(0, ANCHORS[S.anchor].z + 2.5);
+  helpers.setCleaners(S.cleaners, diver.pos);
+  audio.setMuted(S.muted);
+  hud.setMuted(S.muted);
+
+  const cargoUsed = () => cargo.reduce((s, it) => s + it.slots, 0);
+  const zoneName = (b: number) => L.zones[b];
+  const markDirty = () => {
+    dirty = true;
+  };
+  function save(): void {
+    if (resetting) return;
+    S.gone = trash.goneIds();
+    S.species = [...species];
+    writeSave(S);
+    dirty = false;
+    sinceSave = 0;
+  }
+
+  // ---------- магазин ----------
+  hud.shopCards = (tab: ShopTab): Card[] => {
+    if (tab === 'gear') {
+      return UPGRADES.map((u): Card => {
+        const lvl = S.levels[u.id];
+        const max = lvl >= u.maxLevel;
+        const cost = upgradeCost(u, lvl);
+        const [name, desc] = L.upgrades[u.id];
+        return {
+          act: `buy:${u.id}`,
+          title: name,
+          desc: u.id === 'magnet' && lvl === 0 ? L.autoNetDesc : desc,
+          price: max ? L.max : `💰 ${cost}`,
+          state: max ? 'done' : S.coins >= cost ? 'buy' : 'off',
+          pips: [lvl, u.maxLevel],
+        };
+      });
+    }
+    if (tab === 'helpers') {
+      const turtles = NETS.filter((n) => n.animal === 'turtle').length;
+      const cleanerOk = species.has('cleaner');
+      const cCost = cleanerCost(S.cleaners);
+      const cMax = S.cleaners >= CLEANERS.max;
+      const netZone = (a: 'turtle' | 'dolphin') => zoneName(bandOf(NETS.find((n) => n.animal === a && !S.rescued[NETS.indexOf(n)])?.z ?? NETS.find((n) => n.animal === a)!.z));
+      return [
+        {
+          act: 'cleaner',
+          title: `🐟 ${S.cleaners}/${CLEANERS.max}`,
+          desc: L.species.cleaner[0],
+          price: !cleanerOk ? L.cleanerLocked : cMax ? L.max : `💰 ${cCost}`,
+          state: !cleanerOk ? 'locked' : cMax ? 'done' : S.coins >= cCost ? 'buy' : 'off',
+        },
+        {
+          act: 'turtle',
+          title: `🐢 ${helpers.turtleCount}/${turtles}`,
+          desc: L.turtleDesc,
+          price: helpers.turtleCount >= turtles ? L.max : fmt(L.netLocked, { zone: netZone('turtle') }),
+          state: helpers.turtleCount > 0 ? 'done' : 'locked',
+        },
+        {
+          act: 'dolphin',
+          title: '🐬',
+          desc: L.dolphinDesc,
+          price: helpers.hasDolphin ? L.owned : fmt(L.netLocked, { zone: netZone('dolphin') }),
+          state: helpers.hasDolphin ? 'done' : 'locked',
+        },
+      ];
+    }
+    return ANCHORS.map((a, i): Card => {
+      const title = `⚓ ${zoneName(bandOf(a.z))}`;
+      const desc = fmt(L.depth, { n: a.z });
+      if (i === S.anchor) return { act: `anchor:${i}`, title, desc, price: L.anchorHere, state: 'done' };
+      if (i <= S.anchorsOwned) return { act: `anchor:${i}`, title, desc, price: L.anchorGo, state: 'buy' };
+      const ready = i === S.anchorsOwned + 1 && bands[a.needBand] >= a.needClean;
+      if (!ready) {
+        const need = fmt(L.anchorNeed, { zone: zoneName(a.needBand), pct: Math.round(a.needClean * 100) });
+        return { act: `anchor:${i}`, title, desc, price: need, state: 'locked' };
+      }
+      return { act: `anchor:${i}`, title, desc, price: `💰 ${a.cost}`, state: S.coins >= a.cost ? 'buy' : 'off' };
+    });
+  };
+
+  function buyUpgrade(id: UpgradeId): void {
+    const def = UPGRADES.find((u) => u.id === id)!;
+    const cost = upgradeCost(def, S.levels[id]);
+    if (S.levels[id] >= def.maxLevel || S.coins < cost) return audio.play('deny');
+    S.coins -= cost;
+    S.levels[id]++;
+    stats = statsFor(S.levels);
+    oxygen = stats.oxygen;
+    audio.play('buy');
+    markDirty();
+  }
+
+  function buyCleaner(): void {
+    const cost = cleanerCost(S.cleaners);
+    if (!species.has('cleaner') || S.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
+    S.coins -= cost;
+    S.cleaners++;
+    helpers.setCleaners(S.cleaners, diver.pos);
+    audio.play('buy');
+    markDirty();
+  }
+
+  function anchorAction(i: number): void {
+    const a = ANCHORS[i];
+    if (i === S.anchor) return;
+    if (i > S.anchorsOwned) {
+      if (i !== S.anchorsOwned + 1 || bands[a.needBand] < a.needClean || S.coins < a.cost) return audio.play('deny');
+      S.coins -= a.cost;
+      S.anchorsOwned = i;
+      audio.play('buy');
+    }
+    S.anchor = i;
+    deliverCargo();
+    base = world.setBase(a.z);
+    diver.place(0, a.z + 2.5);
+    camYaw = 0;
+    oxygen = stats.oxygen;
+    helpers.teleport(trash, diver.pos, base);
+    placeCamera(-1);
+    hud.setFade(1);
+    fadeIn = 0.6;
+    hud.toast(fmt(L.boatMoved, { zone: zoneName(bandOf(a.z)) }), 2.5);
+    save();
+    void platform.midgame();
+  }
+
+  // ---------- журнал ----------
+  function openLog(): void {
+    modal = 'log';
+    resetArmed = false;
+    renderLog();
+  }
+  function renderLog(): void {
+    const entries = SPECIES.map((sp) => {
+      const found = species.has(sp.id);
+      const [name, desc] = L.species[sp.id];
+      const hint =
+        sp.at === null
+          ? fmt(L.logHintNet, { zone: zoneName(sp.band) })
+          : fmt(L.logHintClean, { zone: zoneName(sp.band), pct: Math.round(sp.at * 100) });
+      return {
+        name: found ? name : L.unknown,
+        desc: found ? desc : hint,
+        found,
+        color: `#${sp.color.toString(16).padStart(6, '0')}`,
+        zone: zoneName(sp.band),
+      };
+    });
+    const zones = bands.map((c, i) => ({ name: zoneName(i), clean: c }));
+    hud.showLog(true, entries, zones, fmt(L.logFound, { a: species.size, b: SPECIES.length }), resetArmed ? L.resetConfirm : L.reset);
+  }
+  function closeModal(): void {
+    if (modal === 'log') hud.showLog(false);
+    else hud.showDialog(false);
+    modal = null;
+  }
+
+  // ---------- кнопки ----------
+  hud.onAction = (act) => {
+    audio.unlock();
+    if (act.startsWith('buy:')) buyUpgrade(act.slice(4) as UpgradeId);
+    else if (act === 'cleaner') buyCleaner();
+    else if (act.startsWith('anchor:')) anchorAction(Number(act.slice(7)));
+    else if (act === 'log') {
+      if (modal === 'log') closeModal();
+      else if (!modal) openLog();
+    } else if (act === 'close') closeModal();
+    else if (act === 'mute') toggleMute();
+    else if (act === 'tow') tryTow();
+    else if (act === 'adnet') {
+      if (netBoost > 0 || modal || adPlaying) return;
+      void platform.rewarded().then((ok) => {
+        if (!ok) return;
+        netBoost = AD_NET.seconds;
+        hud.toast(fmt(L.adNetOn, { n: AD_NET.seconds }), 3, 'good');
+        audio.play('buy');
+      });
+    }
+    else if (act === 'reset') {
+      if (!resetArmed) {
+        resetArmed = true;
+        renderLog();
+      } else {
+        resetting = true;
+        clearSave();
+        location.reload();
+      }
+    } else if (act === 'faint:keep') {
+      hud.showDialog(false);
+      void platform.rewarded().then((ok) => {
+        if (ok) {
+          const gain = deliverItems(lostHaul);
+          hud.toast(fmt(L.delivered, { n: gain }), 2.5, 'good');
+          audio.play('deliver');
+        } else trash.restore(lostHaul);
+        lostHaul = [];
+        modal = null;
+      });
+    } else if (act === 'faint:ok') {
+      trash.restore(lostHaul);
+      lostHaul = [];
+      closeModal();
+      void platform.midgame();
+    } else if (act === 'win:ok') closeModal();
+    if (act.startsWith('tab:')) audio.play('click');
+    hud.refreshShop();
+  };
+
+  function toggleMute(): void {
+    S.muted = !S.muted;
+    audio.setMuted(S.muted);
+    hud.setMuted(S.muted);
+    markDirty();
+  }
+
+  function tryTow(): void {
+    if (modal || faint > 0 || atBase || !helpers.canTow()) return;
+    helpers.startTow();
+    audio.play('click');
+  }
+
+  addEventListener('keydown', (e) => {
+    audio.unlock();
+    if (e.code === 'Space') {
+      e.preventDefault();
+      tryTow();
+    } else if (e.code === 'KeyL' || e.code === 'Tab') {
+      e.preventDefault();
+      hud.onAction('log');
+    } else if (e.code === 'KeyE' || e.code === 'KeyF') grabNearest();
+    else if (e.code === 'KeyM') toggleMute();
+    else if (e.code === 'Escape' && modal === 'log') closeModal();
+  });
+  addEventListener('pointerdown', () => audio.unlock());
+
+  platform.onAdPause((p) => {
+    adPlaying = p;
+    audio.setAdPause(p);
+  });
+
+  // ---------- прогрес ----------
+  /** `suck`: 'diver' — сміття летить від водолаза в горловину станції, 'self' — від того, хто приніс. */
+  function deliverItems(items: TrashItem[], suck: 'diver' | 'self' | null = null): number {
+    if (!items.length) return 0;
+    const gain = items.reduce((s, it) => s + it.value, 0);
+    S.coins += gain;
+    S.delivered += items.length;
+    if (suck) trash.suck(items, world.intake, suck === 'diver' ? diver.pos : undefined);
+    else trash.deliver(items);
+    progressDirty = true;
+    markDirty();
+    return gain;
+  }
+
+  function deliverCargo(): void {
+    if (!cargo.length) return;
+    const gain = deliverItems(cargo, 'diver');
+    cargo.length = 0;
+    fullWarned = false;
+    hud.toast(fmt(L.delivered, { n: gain }), 2.2, 'good');
+    audio.play('suck');
+    audio.play('deliver');
+    bubbles.emit(world.intake, 14, 0.8);
+    if (S.tutorial < 2) {
+      S.tutorial = 2;
+      hud.toast(L.hintShop, 3.5);
+    }
+  }
+
+  function discover(sp: SpeciesDef): void {
+    if (species.has(sp.id)) return;
+    species.add(sp.id);
+    const bonus = speciesBonus(sp.band);
+    S.coins += bonus;
+    hud.toast(fmt(L.newSpecies, { name: L.species[sp.id][0], n: bonus }), 3.2, 'good');
+    audio.play('discover');
+    if (sp.id === 'cleaner') hud.toast(L.cleanersBack, 4);
+    markDirty();
+  }
+
+  function checkProgress(): void {
+    progressDirty = false;
+    bands = trash.cleanliness();
+    bands.forEach((b, i) => {
+      const q = Math.floor(b * 4 + 1e-6);
+      while (S.milestones[i] < q) {
+        const m = ++S.milestones[i];
+        const bonus = milestoneBonus(i, m);
+        S.coins += bonus;
+        hud.toast(fmt(L.milestone, { zone: zoneName(i), pct: m * 25, text: L.milestoneText[m], n: bonus }), 3);
+        if (m === 4) platform.happytime();
+        markDirty();
+      }
+    });
+    for (const sp of SPECIES) if (sp.at !== null && bands[sp.band] >= sp.at) discover(sp);
+    const next = S.anchorsOwned + 1;
+    if (next < ANCHORS.length && next > S.anchorNotified && bands[ANCHORS[next].needBand] >= ANCHORS[next].needClean) {
+      S.anchorNotified = next;
+      hud.toast(L.anchorReady, 4);
+      markDirty();
+    }
+    if (!S.won && bands.every((b) => b >= 1)) {
+      S.won = true;
+      save();
+      platform.happytime();
+      audio.play('rescue');
+      const m = Math.floor(S.time / 60);
+      const time = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+      modal = 'win';
+      hud.showDialog(true, L.winTitle, fmt(L.winText, { n: S.delivered, s: species.size, t: SPECIES.length, time }), [
+        { act: 'win:ok', label: L.winGo, primary: true },
+      ]);
+    }
+    hud.refreshShop();
+  }
+
+  function rescue(i: number): void {
+    S.rescued[i] = true;
+    const p = nets.animalWorldPos(i, new THREE.Vector3());
+    nets.setRescued(i);
+    S.coins += NET_BONUS;
+    const animal = NETS[i].animal;
+    if (animal === 'turtle') {
+      helpers.addTurtle(p);
+      hud.toast(L.rescuedTurtle, 4, 'good');
+    } else {
+      helpers.addDolphin(p);
+      hud.toast(L.rescuedDolphin, 4, 'good');
+    }
+    discover(SPECIES.find((s) => s.id === animal)!);
+    audio.play('rescue');
+    platform.happytime();
+    save();
+    hud.refreshShop();
+  }
+
+  // ---------- камера ----------
+  // Камера позаду водолаза і повільно розвертається туди, куди він пливе.
+  // Огляд вручну: права кнопка миші / другий палець; колесо — відстань.
+  let camYaw = 0;
+  let camDist = 8;
+  let lookHold = 0;
+  const camWanted = new THREE.Vector3();
+  const camLook = new THREE.Vector3();
+  const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+
+  function placeCamera(dt: number): void {
+    if (dt > 0) {
+      lookHold = Math.max(0, lookHold - dt);
+      const sp = Math.hypot(diver.vel.x, diver.vel.z);
+      if (lookHold <= 0 && sp > 0.4) {
+        const diff = wrapAngle(Math.atan2(diver.vel.x, diver.vel.z) - camYaw);
+        // Коли пливемо просто на камеру — не крутимо її, щоб не було «каруселі»
+        const follow = 1 - smooth(1.7, 2.5, Math.abs(diff));
+        camYaw = wrapAngle(camYaw + diff * (1 - Math.exp(-dt * 1.6 * follow * Math.min(1, sp / 3))));
+      }
+    }
+    const fx = Math.sin(camYaw);
+    const fz = Math.cos(camYaw);
+    camWanted.set(diver.pos.x - fx * camDist, diver.pos.y + camDist * 0.55, diver.pos.z - fz * camDist);
+    // Біля берега й стінок дно виходить із води — підсуваємо камеру ближче, щоб вона лишалась під водою
+    for (let i = 0; i < 14 && heightAt(camWanted.x, camWanted.z) + 0.8 > -0.4; i++) {
+      camWanted.x += fx * 0.7;
+      camWanted.z += fz * 0.7;
+    }
+    camWanted.y = Math.min(camWanted.y, -0.4); // не виринати над водою
+    camWanted.y = Math.max(camWanted.y, heightAt(camWanted.x, camWanted.z) + 0.8);
+    if (dt < 0) camera.position.copy(camWanted);
+    else camera.position.lerp(camWanted, 1 - Math.exp(-dt * 6));
+    camLook.set(diver.pos.x + fx * 4, diver.pos.y - 0.4, diver.pos.z + fz * 4);
+    camera.lookAt(camLook);
+  }
+
+  /** Напрям руху у світі відносно камери: «вгору» на джойстику = куди дивиться камера. */
+  function worldMove(v: { x: number; y: number }): { x: number; z: number } {
+    const fx = Math.sin(camYaw);
+    const fz = Math.cos(camYaw);
+    return { x: -fz * v.x + fx * v.y, z: fx * v.x + fz * v.y };
+  }
+  placeCamera(-1);
+
+  function resize(): void {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+    trash.setViewport(innerHeight * renderer.getPixelRatio(), camera.fov);
+    bubbles.setViewport(innerHeight * renderer.getPixelRatio(), camera.fov);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  addEventListener('visibilitychange', () => {
+    if (document.hidden) save();
+  });
+  addEventListener('pagehide', () => save());
+
+  // ---------- підказки ----------
+  if (fresh) {
+    hud.toast(isTouch ? L.hintTouch : L.hintKeys, 4);
+    hud.toast(isTouch ? L.hintTap : L.hintClick, 6);
+    hud.toast(L.hintGoal, 6);
+    S.tutorial = 1;
+  }
+
+  // ---------- стрілка ----------
+  let arrowTarget: THREE.Vector3 | null = null;
+  let arrowThink = 0;
+  let arrowIsBase = false;
+  const nearestTmp = new THREE.Vector3();
+  function updateArrow(dt: number, full: boolean): void {
+    arrowThink -= dt;
+    if (arrowThink <= 0) {
+      arrowThink = 0.4;
+      arrowTarget = null;
+      if (!atBase && faint <= 0) {
+        if (full || oxygen < stats.oxygen * 0.35) {
+          arrowTarget = base;
+          arrowIsBase = true;
+        } else {
+          // Наприкінці зони допомагаємо знайти останнє сміття
+          const b = bandOf(diver.pos.z);
+          if (bands[b] >= 0.85) {
+            const it = trash.nearestIdle(diver.pos, 90, 99, undefined, Infinity, b);
+            if (it && it.pos.distanceTo(diver.pos) > HAND.reach + 1) {
+              arrowTarget = nearestTmp.copy(it.pos);
+              arrowIsBase = false;
+            }
+          }
+        }
+      }
+    }
+    const want = arrowTarget && !modal ? 0.9 : 0;
+    arrowMat.opacity += (want - arrowMat.opacity) * Math.min(1, dt * 6);
+    arrow.visible = arrowMat.opacity > 0.02;
+    if (!arrowTarget) return;
+    arrowMat.color.set(arrowIsBase ? 0xffe066 : 0x7ff0ff);
+    const dx = arrowTarget.x - diver.pos.x;
+    const dz = arrowTarget.z - diver.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    arrow.position.set(diver.pos.x + (dx / d) * 1.3, diver.pos.y + 1.4 + Math.sin(T * 4) * 0.08, diver.pos.z + (dz / d) * 1.3);
+    arrow.lookAt(arrow.position.x + dx, arrow.position.y, arrow.position.z + dz);
+  }
+
+  // ---------- збирання рукою ----------
+  let goTo: TrashItem | null = null;
+  let hovered: TrashItem | null = null;
+  let hoverX = -1;
+  let hoverY = -1;
+  let hoverThink = 0;
+  let netBoost = 0;
+  const proj = new THREE.Vector3();
+  const marker = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.52, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthTest: false, fog: false, side: THREE.DoubleSide }),
+  );
+  marker.renderOrder = 9;
+  marker.visible = false;
+  scene.add(marker);
+  const markerMat = marker.material;
+
+  /** Найближче до точки екрана сміття (з запасом, щоб легко влучати пальцем). */
+  function pick(x: number, y: number): TrashItem | null {
+    const focal = innerHeight / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    let best: TrashItem | null = null;
+    let bestScore = Infinity;
+    for (const it of trash.items) {
+      if (it.state !== 'idle') continue;
+      const dist = it.pos.distanceTo(camera.position);
+      if (dist > 34) continue;
+      proj.copy(it.pos).project(camera);
+      if (proj.z > 1 || proj.z < -1) continue;
+      const sx = ((proj.x + 1) / 2) * innerWidth;
+      const sy = ((1 - proj.y) / 2) * innerHeight;
+      const tol = Math.max(isTouch ? 44 : 30, (0.6 * focal) / dist);
+      const d = Math.hypot(sx - x, sy - y);
+      if (d > tol) continue;
+      const score = d / tol + dist * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        best = it;
+      }
+    }
+    return best;
+  }
+
+  function inReach(it: TrashItem): boolean {
+    return (
+      Math.hypot(it.pos.x - diver.pos.x, it.pos.z - diver.pos.z) <= HAND.reach &&
+      Math.abs(it.pos.y - diver.pos.y) <= HAND.vertical
+    );
+  }
+
+  const freeSlots = () => stats.cargo - cargoUsed() - trash.reserved;
+
+  function collect(it: TrashItem): boolean {
+    if (freeSlots() < it.slots) {
+      hud.toast(L.bagFull, 2);
+      audio.play('deny');
+      return false;
+    }
+    if (!trash.grab(it)) return false;
+    audio.play('click');
+    bubbles.emit(it.pos, 6, 0.4, 0.9);
+    return true;
+  }
+
+  function grabNearest(): void {
+    if (modal || adPlaying || faint > 0) return;
+    let best: TrashItem | null = null;
+    let bd = Infinity;
+    for (const it of trash.items) {
+      if (it.state !== 'idle' || !inReach(it)) continue;
+      const d = it.pos.distanceToSquared(diver.pos);
+      if (d < bd) {
+        bd = d;
+        best = it;
+      }
+    }
+    if (best) collect(best);
+  }
+
+  input.onTap = (x, y) => {
+    audio.unlock();
+    if (modal || adPlaying || faint > 0 || helpers.towing) return;
+    const it = pick(x, y);
+    if (!it) return;
+    if (inReach(it)) {
+      collect(it);
+      goTo = null;
+    } else if (freeSlots() < it.slots) {
+      hud.toast(L.bagFull, 2);
+      audio.play('deny');
+    } else {
+      // Далеко — пливемо до нього самі, а підбираємо на місці
+      goTo = it;
+    }
+  };
+  input.onHover = (x, y) => {
+    hoverX = x;
+    hoverY = y;
+  };
+
+  // ---------- цикл ----------
+  let T = 0;
+  let atBase = true;
+  let fadeIn = 0;
+  let fpsFrames = 0;
+  let fpsTime = 0;
+
+  let breath = 2;
+  let exhale = 0;
+  const mouth = new THREE.Vector3();
+
+  function frame(dt: number): void {
+    T += dt;
+    WATER.time.value = T;
+    const paused = modal !== null || adPlaying;
+    if (!paused) S.time += dt;
+    platform.gameplay(!paused);
+
+    const towing = helpers.towing;
+    input.enabled = !paused && faint <= 0 && !towing;
+    const look = input.takeLook();
+    if (look) {
+      camYaw = wrapAngle(camYaw - look * 0.006);
+      lookHold = 1.5;
+    }
+    const zoom = input.takeZoom();
+    if (zoom) camDist = Math.min(12, Math.max(4.5, camDist + zoom * 0.004));
+    const iv = input.vector;
+    if (goTo && (goTo.state !== 'idle' || iv.x !== 0 || iv.y !== 0 || towing || paused || faint > 0)) goTo = null;
+    if (netBoost > 0 && !paused) netBoost = Math.max(0, netBoost - dt);
+    const magnet = netBoost > 0 ? Math.max(stats.magnet, AD_NET.radius) : stats.magnet;
+    const autoTarget = towing ? base : goTo ? goTo.pos : null;
+    diver.update(dt, worldMove(iv), stats.speed, magnet, autoTarget, towing ? DOLPHIN.towSpeed : stats.speed, netBoost > 0);
+    // Крізь станцію не пропливаємо
+    const scz = ANCHORS[S.anchor].z;
+    const sod = Math.hypot(diver.pos.x, diver.pos.z - scz);
+    if (sod < STATION_RADIUS && sod > 1e-3) {
+      diver.pos.x *= STATION_RADIUS / sod;
+      diver.pos.z = scz + (diver.pos.z - scz) * (STATION_RADIUS / sod);
+    }
+    const depth = Math.max(0, Math.round(-diver.pos.y));
+    atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;
+    if (towing && atBase) helpers.endTow();
+    const live = !paused && faint <= 0;
+
+    // Рука і автосітка водолаза
+    if (goTo && live && inReach(goTo)) {
+      collect(goTo);
+      goTo = null;
+    }
+    const got = trash.update(dt, diver.pos, live ? magnet : 0, stats.cargo - cargoUsed());
+    if (got.length) {
+      cargo.push(...got);
+      audio.play('pickup');
+      bubbles.emit(diver.pos, 4 * got.length, 0.5, 0.8);
+    }
+
+    // Помічники
+    if (!paused) {
+      out.toDiver.length = 0;
+      out.delivered.length = 0;
+      helpers.update(dt, { diver: diver.pos, base, free: stats.cargo - cargoUsed() - trash.reserved, active: live && !atBase, trash }, out);
+      if (out.toDiver.length) {
+        cargo.push(...out.toDiver);
+        audio.play('pickup');
+      }
+      if (out.delivered.length) {
+        deliverItems(out.delivered, 'self');
+        audio.play('coin');
+      }
+    }
+
+    const used = cargoUsed();
+    const full = used >= stats.cargo;
+    if (full && !fullWarned && !atBase && live) {
+      fullWarned = true;
+      hud.toast(L.bagFull, 2.5);
+    }
+
+    // Сітки з тваринами
+    const nr = nets.update(dt, diver.pos, camera.position, live);
+    if (nr.cutting >= 0) hud.setAction(L.cutting, nr.progress);
+    else hud.setAction(null);
+    if (nr.freed >= 0) {
+      bubbles.emit(nets.animalWorldPos(nr.freed, mouth), 40, 2.5, 1.3);
+      rescue(nr.freed);
+    }
+
+    // Медузи
+    const st = jellies.update(dt, bands, diver.pos, live && !atBase && !towing);
+    if (st.hit) {
+      oxygen = Math.max(0.01, oxygen - stats.oxygen * 0.18);
+      diver.push(st.dx * 7, st.dz * 7);
+      hud.flash();
+      hud.toast(L.sting, 1.8, 'warn');
+      audio.play('sting');
+    }
+
+    // База і кисень
+    if (live && atBase) {
+      // Заправка повітрям: бульбашки з клапанів балонів станції
+      if (oxygen < stats.oxygen && Math.random() < dt * 25) bubbles.emit(world.vent, 1, 0.4, 1.2);
+      oxygen = Math.min(stats.oxygen, oxygen + dt * stats.oxygen * 0.8);
+      lowWarned = false;
+      deliverCargo();
+    } else if (live && !towing) {
+      oxygen -= dt * oxygenDrain(depth);
+      if (oxygen < stats.oxygen * 0.25 && !lowWarned) {
+        lowWarned = true;
+        hud.toast(L.lowO2, 2.2, 'warn');
+      }
+      if (oxygen <= 0) {
+        oxygen = 0;
+        faint = 1.6;
+        teleported = false;
+        lostHaul = cargo.splice(0);
+        trash.cancelFlying();
+        helpers.dropCleaners(trash);
+        fullWarned = false;
+        audio.play('faint');
+      }
+    }
+
+    // Непритомність: затемнення → телепорт до кошика → світлішання
+    if (faint > 0) {
+      faint -= dt;
+      if (faint <= 0.8 && !teleported) {
+        teleported = true;
+        diver.place(0, ANCHORS[S.anchor].z + 2.5);
+        camYaw = 0;
+        oxygen = stats.oxygen;
+        placeCamera(-1);
+        const value = lostHaul.reduce((s, it) => s + it.value, 0);
+        if (value > 0 && platform.rewardedAvailable) {
+          modal = 'faint';
+          hud.showDialog(true, L.faintTitle, fmt(L.faintText, { n: value }), [
+            { act: 'faint:keep', label: L.faintKeep, primary: true },
+            { act: 'faint:ok', label: L.ok },
+          ]);
+        } else {
+          trash.restore(lostHaul);
+          lostHaul = [];
+          hud.toast(L.faintToast, 2.5, 'warn');
+        }
+      }
+      hud.setFade(faint > 0.8 ? (1.6 - faint) / 0.8 : Math.max(0, faint) / 0.8);
+    } else if (fadeIn > 0) {
+      fadeIn -= dt;
+      hud.setFade(Math.max(0, fadeIn) / 0.6);
+    }
+
+    if (progressDirty) checkProgress();
+
+    // Дихання: видих бульбашками кожні кілька секунд
+    breath -= dt;
+    if (breath <= 0) {
+      breath = 2.8 + Math.random() * 1.2;
+      exhale = 0.5;
+    }
+    if (exhale > 0 && faint <= 0) {
+      exhale -= dt;
+      if (Math.random() < dt * 30) bubbles.emit(diver.mouth(mouth), 1, 0.05);
+    }
+    bubbles.update(dt);
+
+    const c = cleanlinessAt(diver.pos.z, bands);
+    life.update(dt, bands, (id) => species.has(id));
+    world.update(dt, camera, c, depth);
+    placeCamera(dt);
+    updateArrow(dt, full);
+
+    hud.showShop(atBase && live);
+    hud.setOxygen(oxygen / stats.oxygen);
+    hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
+    const band = bandOf(diver.pos.z);
+    hud.setZone(fmt(L.zoneClean, { zone: zoneName(band), pct: Math.round(bands[band] * 100) }), bands[band]);
+    hud.setTow(helpers.hasDolphin ? (helpers.towing ? -1 : helpers.towCooldown) : null, L.towReady);
+    hud.setAdNet(platform.rewardedAvailable ? netBoost : null, L.adNet, fmt(L.adNetReady, { n: AD_NET.seconds }));
+
+    // Підсвітка сміття під курсором і цілі, до якої пливемо
+    hoverThink -= dt;
+    if (hoverThink <= 0 && hoverX >= 0) {
+      hoverThink = 0.08;
+      hovered = live ? pick(hoverX, hoverY) : null;
+      renderer.domElement.style.cursor = hovered ? 'pointer' : '';
+    }
+    if (hovered && hovered.state !== 'idle') hovered = null;
+    const mk = goTo ?? hovered;
+    marker.visible = !!mk && live;
+    if (mk) {
+      marker.position.copy(mk.pos);
+      marker.quaternion.copy(camera.quaternion);
+      marker.scale.setScalar(1 + Math.sin(T * 6) * 0.08);
+      markerMat.color.set(goTo ? 0xffd166 : inReach(mk) ? 0x8ff5a8 : 0xffffff);
+    }
+    hud.update(dt);
+
+    sinceSave += dt;
+    if (dirty && sinceSave > 2) save();
+  }
+
+  const clock = new THREE.Timer();
+  let first = true;
+  renderer.setAnimationLoop(() => {
+    clock.update();
+    const dt = Math.min(clock.getDelta(), 0.05);
+    frame(dt);
+    renderer.render(scene, camera);
+    if (first) {
+      first = false;
+      platform.loadingStop();
+    }
+    fpsFrames++;
+    fpsTime += dt;
+    if (fpsTime >= 0.5) {
+      hud.setFps(`${Math.round(fpsFrames / fpsTime)} FPS · ${renderer.info.render.calls} dc`);
+      fpsFrames = 0;
+      fpsTime = 0;
+    }
+  });
+
+  // Доступ із консолі для налагодження (лише в dev)
+  if (import.meta.env.DEV) {
+    Object.assign(window, {
+      game: {
+        S,
+        diver,
+        trash,
+        helpers,
+        jellies,
+        get bands() {
+          return bands;
+        },
+        get oxygen() {
+          return oxygen;
+        },
+        get modal() {
+          return modal;
+        },
+        cargo,
+        /** Прогнати n кадрів без rAF (працює й у фоновій вкладці). */
+        tick(n = 60, dt = 1 / 60) {
+          for (let i = 0; i < n; i++) frame(dt);
+          renderer.render(scene, camera);
+        },
+        teleport(x: number, z: number) {
+          diver.place(x, z);
+          placeCamera(-1);
+        },
+        coins(n: number) {
+          S.coins = n;
+          hud.refreshShop();
+        },
+        action: (a: string) => hud.onAction(a),
+        get goTo() {
+          return goTo;
+        },
+        get yaw() {
+          return camYaw;
+        },
+        set yaw(v: number) {
+          camYaw = v;
+          placeCamera(-1);
+        },
+        get netBoost() {
+          return netBoost;
+        },
+        /** Клацнути по предмету так, як це зробив би гравець. */
+        tapItem(it: TrashItem) {
+          proj.copy(it.pos).project(camera);
+          input.onTap(((proj.x + 1) / 2) * innerWidth, ((1 - proj.y) / 2) * innerHeight);
+        },
+        grabNearest,
+        /** Зібрати все сміття поясу (для перевірки прогресії). */
+        cleanBand(b: number, frac = 1) {
+          const list = trash.items.filter((it) => it.band === b && it.state === 'idle');
+          deliverItems(list.slice(0, Math.ceil(list.length * frac)));
+        },
+      },
+    });
+  }
+}

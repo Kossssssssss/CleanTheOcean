@@ -1,0 +1,175 @@
+// Усі числа для підкручування балансу — тут.
+
+export const WORLD = {
+  halfWidth: 38,
+  minZ: -6,
+  maxZ: 180,
+  baseRadius: 6,
+  /** Водолаз не піднімається вище за цю висоту (поверхня = 0). */
+  surfaceY: -0.8,
+  /** Висота зависання над дном. */
+  hover: 1.4,
+};
+
+export const BAND_COUNT = 4;
+export const BAND_LEN = WORLD.maxZ / BAND_COUNT;
+
+export function clamp(v: number, a: number, b: number): number {
+  return v < a ? a : v > b ? b : v;
+}
+
+export function bandOf(z: number): number {
+  return clamp(Math.floor(z / BAND_LEN), 0, BAND_COUNT - 1);
+}
+
+/** Плавне змішування чистоти сусідніх поясів за позицією z. */
+export function cleanlinessAt(z: number, bands: number[]): number {
+  const bc = clamp(z / BAND_LEN - 0.5, 0, BAND_COUNT - 1);
+  const i = Math.floor(bc);
+  const j = Math.min(i + 1, BAND_COUNT - 1);
+  return bands[i] + (bands[j] - bands[i]) * (bc - i);
+}
+
+// ---------- спорядження ----------
+
+export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet';
+
+export interface UpgradeDef {
+  id: UpgradeId;
+  baseCost: number;
+  growth: number;
+  maxLevel: number;
+}
+
+export const UPGRADES: UpgradeDef[] = [
+  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: 8 },
+  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: 8 },
+  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: 6 },
+  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: 6 },
+];
+
+export function upgradeCost(def: UpgradeDef, level: number): number {
+  return Math.round(def.baseCost * Math.pow(def.growth, level));
+}
+
+export type Levels = Record<UpgradeId, number>;
+
+export function statsFor(l: Levels) {
+  return {
+    oxygen: 30 + 8 * l.oxygen, // секунд на мілині
+    cargo: 8 + 3 * l.cargo, // місць у мішку
+    speed: 5 * (1 + 0.12 * l.speed), // м/с
+    magnet: l.magnet ? 1.2 + 0.5 * l.magnet : 0, // радіус автосітки, м (0 — збираємо лише рукою)
+  };
+}
+
+/** Витрата кисню зростає з глибиною. */
+export function oxygenDrain(depth: number): number {
+  return 1 + depth / 40;
+}
+
+// ---------- збирання рукою і автосітка за рекламу ----------
+
+/** Наскільки далеко дотягується рука водолаза (по горизонталі / по висоті). */
+export const HAND = { reach: 3.2, vertical: 5 };
+/** Автосітка за перегляд реклами: тривалість і радіус. */
+export const AD_NET = { seconds: 90, radius: 4 };
+
+// ---------- помічники ----------
+
+export const CLEANERS = { max: 6, seekRadius: 8, speed: 7.5 };
+export const cleanerCost = (owned: number) => Math.round(15 * Math.pow(1.6, owned));
+export const TURTLE = { speed: 3.4, range: 40 };
+export const DOLPHIN = { towSpeed: 14, cooldown: 30 };
+
+// ---------- якорі човна ----------
+
+export interface AnchorDef {
+  z: number;
+  cost: number;
+  /** Пояс, який треба очистити, щоб поплисти сюди. */
+  needBand: number;
+  needClean: number;
+}
+
+export const ANCHORS: AnchorDef[] = [
+  { z: 0, cost: 0, needBand: -1, needClean: 0 },
+  { z: 48, cost: 50, needBand: 0, needClean: 0.5 },
+  { z: 93, cost: 140, needBand: 1, needClean: 0.5 },
+  { z: 137, cost: 280, needBand: 2, needClean: 0.5 },
+];
+
+// ---------- сітки-примари з тваринами ----------
+
+export type Animal = 'turtle' | 'dolphin';
+
+export interface NetDef {
+  x: number;
+  z: number;
+  animal: Animal;
+}
+
+export const NETS: NetDef[] = [
+  { x: -10, z: 62, animal: 'turtle' },
+  { x: 12, z: 80, animal: 'turtle' },
+  { x: -6, z: 112, animal: 'dolphin' },
+  { x: 10, z: 158, animal: 'turtle' },
+];
+
+export const NET_BONUS = 30;
+export const milestoneBonus = (band: number, quarter: number) => (band + 1) * 8 * quarter;
+export const speciesBonus = (band: number) => 10 + 15 * band;
+
+// ---------- види, що повертаються ----------
+
+export type SpeciesId =
+  | 'sardine'
+  | 'cleaner'
+  | 'clown'
+  | 'crab'
+  | 'tang'
+  | 'parrot'
+  | 'turtle'
+  | 'ray'
+  | 'dolphin'
+  | 'tuna'
+  | 'lantern'
+  | 'sunfish'
+  | 'whale';
+
+export type Behavior = 'school' | 'wander' | 'floor' | 'glide' | 'giant';
+
+export interface SpeciesDef {
+  id: SpeciesId;
+  band: number;
+  /** Поріг чистоти поясу; null — тварину треба врятувати із сітки. */
+  at: number | null;
+  /** Амбієнтна фауна (для помічників — undefined). Модель — ім'я вузла в ocean.glb. */
+  look?: {
+    model: string;
+    behavior: Behavior;
+    count: number;
+    groups: number;
+    scale: number;
+    glow?: number;
+    height: number;
+  };
+  /** Колір у журналі. */
+  color: number;
+}
+
+export const SPECIES: SpeciesDef[] = [
+  { id: 'sardine', band: 0, at: 0.1, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 2, scale: 0.5, height: 2 } },
+  { id: 'cleaner', band: 0, at: 0.3, color: 0x3aa0ff },
+  { id: 'clown', band: 0, at: 0.45, color: 0xff7a1a, look: { model: 'fish_clown', behavior: 'wander', count: 10, groups: 5, scale: 0.55, height: 1.1 } },
+  { id: 'crab', band: 0, at: 0.7, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 8, groups: 8, scale: 0.42, height: 0 } },
+  { id: 'tang', band: 1, at: 0.15, color: 0x2563eb, look: { model: 'fish_tang', behavior: 'school', count: 20, groups: 2, scale: 0.7, height: 2.2 } },
+  { id: 'parrot', band: 1, at: 0.5, color: 0x34d399, look: { model: 'fish_parrot', behavior: 'wander', count: 8, groups: 4, scale: 0.9, height: 1.4 } },
+  { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 4, groups: 4, scale: 1.3, height: 1.2 } },
+  { id: 'dolphin', band: 2, at: null, color: 0x8a9cad },
+  { id: 'tuna', band: 2, at: 0.55, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 3.5 } },
+  { id: 'lantern', band: 3, at: 0.2, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 24, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+  { id: 'sunfish', band: 3, at: 0.55, color: 0xb8b3a6, look: { model: 'sunfish', behavior: 'wander', count: 3, groups: 3, scale: 1, height: 3 } },
+  { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
+];

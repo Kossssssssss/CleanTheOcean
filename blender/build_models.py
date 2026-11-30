@@ -1,0 +1,1258 @@
+# Генерує всі моделі гри в Blender і експортує один GLB.
+#
+#   D:\Blender\blender.exe -b --factory-startup --python blender/build_models.py -- src/assets/ocean.glb [preview_dir]
+#
+# Осі Blender: вперед = −Y (у three.js стане +Z), вгору = +Z (у three.js +Y).
+# Кожна модель — Empty на початку координат з дочірніми мешами; гра зливає їх в одну геометрію.
+
+import bpy
+import bmesh
+import math
+import os
+import random
+import sys
+from mathutils import Matrix, Vector, noise
+
+argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.abspath(argv[0]) if argv else os.path.join(HERE, "..", "src", "assets", "ocean.glb")
+PREVIEW = os.path.abspath(argv[1]) if len(argv) > 1 else None
+rng = random.Random(42)
+TAU = math.pi * 2
+
+for o in list(bpy.data.objects):
+    bpy.data.objects.remove(o, do_unlink=True)
+scene = bpy.context.scene
+coll = scene.collection
+
+
+# ---------------------------------------------------------------- утиліти
+
+def smooth(a, b, x):
+    t = min(1.0, max(0.0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def curve(points, t):
+    """Плавна інтерполяція по точках (t, value)."""
+    if t <= points[0][0]:
+        return points[0][1]
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t <= t1:
+            k = (t - t0) / (t1 - t0)
+            k = k * k * (3 - 2 * k)
+            return v0 + (v1 - v0) * k
+    return points[-1][1]
+
+
+def srgb_to_lin(h):
+    c = [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255]
+    return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+
+
+_mats = {}
+
+
+def M(h, rough=0.6, metal=0.0):
+    key = (h, rough, metal)
+    if key in _mats:
+        return _mats[key]
+    m = bpy.data.materials.new(f"c{h:06x}")
+    lin = srgb_to_lin(h)
+    try:
+        m.use_nodes = True
+    except Exception:
+        pass
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF") if nt else None
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = (*lin, 1.0)
+        bsdf.inputs["Roughness"].default_value = rough
+        bsdf.inputs["Metallic"].default_value = metal
+    m.diffuse_color = (*lin, 1.0)
+    _mats[key] = m
+    return m
+
+
+def root(name):
+    e = bpy.data.objects.new(name, None)
+    coll.objects.link(e)
+    return e
+
+
+class Part:
+    """Обгортка над bmesh: трансформації, розфарбування граней, перетворення на об'єкт."""
+
+    def __init__(self, bm):
+        self.bm = bm
+        self.mats = []
+
+    # --- геометрія
+    def xf(self, fn):
+        for v in self.bm.verts:
+            v.co = Vector(fn(v.co.copy()))
+        return self
+
+    def mat4(self, m):
+        bmesh.ops.transform(self.bm, matrix=m, verts=self.bm.verts)
+        return self
+
+    def move(self, x, y, z):
+        return self.mat4(Matrix.Translation((x, y, z)))
+
+    def rot(self, axis, ang):
+        return self.mat4(Matrix.Rotation(ang, 4, axis))
+
+    def scale(self, x, y, z):
+        return self.mat4(Matrix.Diagonal((x, y, z, 1)))
+
+    def solidify(self, t):
+        bmesh.ops.solidify(self.bm, geom=self.bm.faces[:], thickness=t)
+        return self
+
+    def tri(self):
+        bmesh.ops.triangulate(self.bm, faces=self.bm.faces[:])
+        return self
+
+    # --- кольори
+    def color(self, m):
+        self.bm.normal_update()
+        for f in self.bm.faces:
+            mm = m(f) if callable(m) else m
+            if mm not in self.mats:
+                self.mats.append(mm)
+            f.material_index = self.mats.index(mm)
+        return self
+
+    def obj(self, name, parent, smooth_shade=False, subsurf=0, wire=0.0):
+        me = bpy.data.meshes.new(name)
+        self.bm.normal_update()
+        self.bm.to_mesh(me)
+        self.bm.free()
+        for m in self.mats:
+            me.materials.append(m)
+        for p in me.polygons:
+            p.use_smooth = smooth_shade
+        o = bpy.data.objects.new(name, me)
+        coll.objects.link(o)
+        o.parent = parent
+        if subsurf or wire:
+            if wire:
+                w = o.modifiers.new("w", "WIREFRAME")
+                w.thickness = wire
+                w.use_even_offset = True
+                w.use_replace = True
+            if subsurf:
+                s = o.modifiers.new("s", "SUBSURF")
+                s.levels = subsurf
+                s.render_levels = subsurf
+            dg = bpy.context.evaluated_depsgraph_get()
+            new = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+            o.modifiers.clear()
+            old = o.data
+            o.data = new
+            bpy.data.meshes.remove(old)
+            for p in new.polygons:
+                p.use_smooth = smooth_shade
+        return o
+
+
+def center(f):
+    return f.calc_center_median()
+
+
+# ---------------------------------------------------------------- примітиви (bmesh)
+
+def sphere(seg=16, rings=10, r=0.5):
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=rings, radius=r)
+    return Part(bm)
+
+
+def ico(sub=2, r=0.5):
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=sub, radius=r)
+    return Part(bm)
+
+
+def cyl(seg=12, r1=0.5, r2=None, depth=1.0, caps=True):
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=caps, cap_tris=False, segments=seg, radius1=r1,
+                          radius2=r1 if r2 is None else r2, depth=depth)
+    return Part(bm)
+
+
+def box(x, y, z):
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    p = Part(bm)
+    return p.scale(x, y, z)
+
+
+def tube(seg, r1, r2, length, rings=1, caps=True):
+    """Циліндр уздовж +Z від 0 до length з кількома кільцями (для вигинання)."""
+    bm = bmesh.new()
+    rows = []
+    for i in range(rings + 1):
+        t = i / rings
+        r = lerp(r1, r2, t)
+        rows.append([bm.verts.new((math.cos(a) * r, math.sin(a) * r, t * length))
+                     for a in (TAU * k / seg for k in range(seg))])
+    for i in range(rings):
+        for k in range(seg):
+            a, b = rows[i][k], rows[i][(k + 1) % seg]
+            c, d = rows[i + 1][(k + 1) % seg], rows[i + 1][k]
+            bm.faces.new((a, b, c, d))
+    if caps:
+        bm.faces.new(list(reversed(rows[0])))
+        bm.faces.new(rows[-1])
+    return Part(bm)
+
+
+def torus(R, r, seg=24, mseg=8):
+    bm = bmesh.new()
+    rows = []
+    for i in range(seg):
+        a = TAU * i / seg
+        ca, sa = math.cos(a), math.sin(a)
+        rows.append([bm.verts.new(((R + r * math.cos(b)) * ca, (R + r * math.cos(b)) * sa, r * math.sin(b)))
+                     for b in (TAU * k / mseg for k in range(mseg))])
+    for i in range(seg):
+        for k in range(mseg):
+            a, b = rows[i][k], rows[i][(k + 1) % mseg]
+            c, d = rows[(i + 1) % seg][(k + 1) % mseg], rows[(i + 1) % seg][k]
+            bm.faces.new((a, d, c, b))
+    return Part(bm)
+
+
+def poly(points, plane="yz", offset=0.0, thick=0.0):
+    """Плаский багатокутник; plane задає, в якій площині лежать 2D-точки."""
+    bm = bmesh.new()
+    vs = []
+    for p in points:
+        if plane == "yz":
+            vs.append(bm.verts.new((offset, p[0], p[1])))
+        elif plane == "xy":
+            vs.append(bm.verts.new((p[0], p[1], offset)))
+        else:  # xz
+            vs.append(bm.verts.new((p[0], offset, p[1])))
+    bm.faces.new(vs)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    part = Part(bm)
+    if thick:
+        part.solidify(thick)
+        d = -thick / 2
+        part.move(d if plane == "yz" else 0, d if plane == "xz" else 0, d if plane == "xy" else 0)
+    return part
+
+
+def limb(p0, p1, r0, r1, seg=8):
+    """Циліндр між двома точками."""
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    part = tube(seg, r0, r1, d.length)
+    q = Vector((0, 0, 1)).rotation_difference(d.normalized())
+    part.mat4(Matrix.Translation(p0) @ q.to_matrix().to_4x4())
+    return part
+
+
+def wavy_tube(seg, r1, r2, length, rings, fx, fy=None):
+    p = tube(seg, r1, r2, length, rings)
+
+    def f(c):
+        t = c.z / length
+        return (c.x + fx(t), c.y + (fy(t) if fy else 0), c.z)
+
+    return p.xf(f)
+
+
+def lathe(profile, seg=16):
+    """Тіло обертання навколо Z; profile — [(radius, z), ...] знизу вгору."""
+    bm = bmesh.new()
+    rows = []
+    for r, z in profile:
+        if r < 1e-4:
+            rows.append([bm.verts.new((0, 0, z))])
+        else:
+            rows.append([bm.verts.new((math.cos(a) * r, math.sin(a) * r, z)) for a in (TAU * k / seg for k in range(seg))])
+    for i in range(len(rows) - 1):
+        A, B = rows[i], rows[i + 1]
+        for k in range(seg):
+            if len(A) == 1 and len(B) == 1:
+                continue
+            if len(A) == 1:
+                bm.faces.new((A[0], B[k], B[(k + 1) % seg])[::-1])
+            elif len(B) == 1:
+                bm.faces.new((A[k], A[(k + 1) % seg], B[0]))
+            else:
+                bm.faces.new((A[k], A[(k + 1) % seg], B[(k + 1) % seg], B[k]))
+    return Part(bm)
+
+
+def eye(parent, x, y, z, r, iris=0xd9c27a, name="eye"):
+    sphere(10, 6, r).color(M(0xf2f2ea, 0.3)).move(x, y, z).obj(name + "_w", parent, True)
+    ox = 0.55 * r * (1 if x >= 0 else -1)
+    sphere(10, 6, r * 0.62).color(M(iris, 0.3)).move(x + ox * 0.75, y - r * 0.15, z).obj(name + "_i", parent, True)
+    sphere(8, 5, r * 0.42).color(M(0x05080a, 0.1)).move(x + ox, y - r * 0.2, z).obj(name + "_p", parent, True)
+
+
+# ---------------------------------------------------------------- тіло тварини
+
+def body(prof_w, prof_t, prof_b, length, seg=18, rings=12, zc=None, y0=0.0):
+    """Тіло обертання вздовж Y: ніс на −Y. prof_* — функції t→радіус (ширина, верх, низ)."""
+    p = sphere(seg, rings, 0.5)
+
+    def f(c):
+        x, y, z = c.x, -c.z, c.y  # полюси з осі Z на вісь Y
+        t = y + 0.5
+        r = math.hypot(x, z)
+        dx, dz = (x / r, z / r) if r > 1e-6 else (0.0, 0.0)
+        R = 1.0 if r > 1e-6 else 0.0
+        nx = dx * prof_w(t) * R
+        nz = dz * (prof_t(t) if dz > 0 else prof_b(t)) * R + (zc(t) if zc else 0.0)
+        return (nx, y * length + y0, nz)
+
+    return p.xf(f)
+
+
+def countershade(length, y0, prof_t, prof_b, top, mid, belly, split=0.3, low=-0.25, extra=None):
+    """Колір грані за висотою на боці тіла: темна спина, світле черево."""
+
+    def fn(f):
+        c = center(f)
+        t = (c.y - y0) / length + 0.5
+        h = prof_t(t) if c.z > 0 else prof_b(t)
+        zn = c.z / max(h, 1e-4)
+        if extra:
+            r = extra(f, c, t, zn)
+            if r is not None:
+                return r
+        if zn > split:
+            return top
+        if zn < low:
+            return belly
+        return mid
+
+    return fn
+
+
+# ---------------------------------------------------------------- риби
+
+def tail_points(kind, yr, tl, th, sh):
+    if kind == "fork":
+        return [(yr - 0.02, sh), (yr + tl * 0.7, th * 0.75), (yr + tl, th), (yr + tl * 0.55, 0.0), (yr + tl, -th),
+                (yr + tl * 0.7, -th * 0.75), (yr - 0.02, -sh)]
+    if kind == "crescent":
+        return [(yr - 0.02, sh), (yr + tl * 0.45, th * 0.55), (yr + tl, th * 1.05), (yr + tl * 0.72, th * 0.35),
+                (yr + tl * 0.6, 0.0), (yr + tl * 0.72, -th * 0.35), (yr + tl, -th * 1.05), (yr + tl * 0.45, -th * 0.55),
+                (yr - 0.02, -sh)]
+    if kind == "round":
+        pts = [(yr - 0.02, sh)]
+        for i in range(9):
+            a = math.pi / 2 - math.pi * i / 8
+            pts.append((yr + tl * 0.35 + tl * 0.65 * math.cos(a), th * math.sin(a)))
+        pts.append((yr - 0.02, -sh))
+        return pts
+    # square
+    return [(yr - 0.02, sh), (yr + tl * 0.9, th), (yr + tl, th * 0.4), (yr + tl, -th * 0.4), (yr + tl * 0.9, -th),
+            (yr - 0.02, -sh)]
+
+
+def make_fish(name, s):
+    r = root(name)
+    L, W, Ht, Hb = s["L"], s["W"], s["Ht"], s["Hb"]
+    taper = s.get("taper", 0.65)
+    y0 = -0.08
+
+    def k(t):
+        return (1.0 - taper * smooth(0.4, 1.0, t)) * math.sqrt(max(0.0, 1 - (2 * t - 1) ** 2)) ** 0.85
+
+    pw = lambda t: W * k(t)
+    pt = lambda t: Ht * k(t) * (1 + s.get("hump", 0) * math.sin(math.pi * min(1, t * 1.3)))
+    pb = lambda t: Hb * k(t)
+    b = body(pw, pt, pb, L, s.get("seg", 18), s.get("rings", 12), y0=y0)
+    b.color(countershade(L, y0, pt, pb, M(s["top"], 0.45), M(s["mid"], 0.35), M(s["belly"], 0.4),
+                         s.get("split", 0.3), s.get("low", -0.25), s.get("pattern")))
+    b.obj(name + "_body", r, True, s.get("subsurf", 0))
+
+    fin = M(s.get("fin", s["mid"]), 0.5)
+    tail = M(s.get("tailc", s.get("fin", s["mid"])), 0.5)
+    yr = y0 + L * 0.5 - 0.03
+    tl, th = s.get("tl", L * 0.3), s.get("th", Ht * 1.1)
+    poly(tail_points(s.get("tail", "fork"), yr, tl, th, Ht * 0.12), "yz", 0, 0.012).color(tail).obj(name + "_tail", r)
+
+    # спинний плавець
+    d0, d1, dh = s.get("dorsal", (0.25, 0.6, Ht * 0.7))
+    ya, yb = y0 + (d0 - 0.5) * L, y0 + (d1 - 0.5) * L
+    za, zb = pt(d0) * 0.85, pt(d1) * 0.85
+    poly([(ya, za), (lerp(ya, yb, 0.15), za + dh * 0.95), (lerp(ya, yb, 0.5), za + dh), (yb + (yb - ya) * 0.15, zb + dh * 0.4),
+          (yb, zb)], "yz", 0, 0.01).color(M(s.get("dfin", s.get("fin", s["mid"])), 0.5)).obj(name + "_dorsal", r)
+    # анальний плавець
+    a0, a1, ah = s.get("anal", (0.6, 0.78, Hb * 0.5))
+    ya, yb = y0 + (a0 - 0.5) * L, y0 + (a1 - 0.5) * L
+    za, zb = -pb(a0) * 0.85, -pb(a1) * 0.85
+    poly([(ya, za), (lerp(ya, yb, 0.4), za - ah), (yb + (yb - ya) * 0.2, zb - ah * 0.5), (yb, zb)], "yz", 0, 0.01) \
+        .color(fin).obj(name + "_anal", r)
+    # грудні плавці
+    ps = s.get("pect", 0.16) * L
+    py = y0 - L * 0.18
+    for side in (-1, 1):
+        poly([(0, 0), (ps * 0.9, ps * 0.45), (ps * 0.75, ps * 0.85), (0.02, ps * 0.4)], "xy", 0, 0.008) \
+            .xf(lambda c, side=side: (c.x * side, c.y, c.z)) \
+            .rot("Y", side * 0.6).move(side * pw(0.32) * 0.8, py, -pb(0.32) * 0.2).color(fin).obj(name + "_pect", r)
+    # очі
+    et = s.get("eye_t", 0.12)
+    er = s.get("eye", 0.045) * L / 1.0
+    ey = y0 + (et - 0.5) * L
+    for side in (-1, 1):
+        eye(r, side * pw(et) * 0.82, ey, pt(et) * 0.25, er, s.get("iris", 0xd9c27a), name + f"_eye{side}")
+    if "extra" in s:
+        s["extra"](r, L, y0, pw, pt, pb)
+    return r
+
+
+def spots(chance, col, seed):
+    rr = random.Random(seed)
+    cache = {}
+
+    def fn(f, c, t, zn):
+        key = f.index
+        if key not in cache:
+            cache[key] = rr.random() < chance
+        return col if cache[key] and zn > -0.1 else None
+
+    return fn
+
+
+def build_fish():
+    # Сардина: синьо-зелена спина, срібні боки, ряд темних плям
+    def sardine_pat(f, c, t, zn):
+        if 0.18 < zn < 0.32 and 0.2 < t < 0.6 and int(t * 18) % 2 == 0:
+            return M(0x24323d, 0.4)
+        return None
+
+    make_fish("fish_sardine", dict(L=1.0, W=0.065, Ht=0.11, Hb=0.1, top=0x2d6a82, mid=0xc9d7df, belly=0xf1f5f7, fin=0x9fb3c0,
+                                   pattern=sardine_pat, tail="fork", dorsal=(0.35, 0.5, 0.07), pect=0.12, eye=0.05, seg=14, rings=10))
+
+    # Риба-клоун: помаранчева з білими смугами в чорній облямівці
+    def clown_pat(f, c, t, zn):
+        for a, b in ((0.18, 0.3), (0.47, 0.6), (0.9, 1.01)):
+            if a - 0.03 < t < a or b < t < b + 0.03:
+                return M(0x111111, 0.4)
+            if a <= t <= b:
+                return M(0xffffff, 0.35)
+        return None
+
+    make_fish("fish_clown", dict(L=0.82, W=0.13, Ht=0.25, Hb=0.21, taper=0.45, top=0xff7a1a, mid=0xff8a2a, belly=0xffa050,
+                                 fin=0xff8a2a, tailc=0xff7a1a, pattern=clown_pat, tail="round", tl=0.24, th=0.2,
+                                 dorsal=(0.25, 0.75, 0.14), anal=(0.6, 0.8, 0.1), pect=0.2, eye=0.06, subsurf=1, seg=16, rings=12))
+
+    # Риба-хірург: синя, плоска, жовтий хвіст, темна «палітра»
+    def tang_pat(f, c, t, zn):
+        if 0.28 < t < 0.85 and 0.05 < zn < 0.6 and abs(zn - 0.32 - (t - 0.55) * 0.4) < 0.22:
+            return M(0x0d1b4a, 0.4)
+        return None
+
+    make_fish("fish_tang", dict(L=0.78, W=0.07, Ht=0.36, Hb=0.33, taper=0.5, top=0x2563eb, mid=0x2f6ff0, belly=0x3b7cf5,
+                                fin=0x1a3faa, tailc=0xffd21a, dfin=0x1a3faa, pattern=tang_pat, tail="square", tl=0.22, th=0.24,
+                                dorsal=(0.15, 0.88, 0.1), anal=(0.45, 0.88, 0.09), pect=0.2, eye=0.06, iris=0x111111,
+                                subsurf=1, seg=16, rings=12))
+
+    # Риба-папуга: зелена луска, рожеві плавці, «дзьоб»
+    rr = random.Random(5)
+    scale_cache = {}
+
+    def parrot_pat(f, c, t, zn):
+        if t < 0.06:
+            return M(0xe8f0e0, 0.3)
+        if 0.06 <= t < 0.2 and -0.2 < zn < 0.3:
+            return M(0xf472b6, 0.4)
+        if f.index not in scale_cache:
+            scale_cache[f.index] = rr.random()
+        v = scale_cache[f.index]
+        return M(0x2bb585, 0.4) if v < 0.33 else M(0x46e0a6, 0.4) if v < 0.66 else None
+
+    make_fish("fish_parrot", dict(L=0.95, W=0.14, Ht=0.26, Hb=0.23, taper=0.55, top=0x2fbf8a, mid=0x34d399, belly=0x7fe8c0,
+                                  fin=0xf472b6, tailc=0xf472b6, pattern=parrot_pat, tail="crescent", tl=0.26, th=0.26,
+                                  dorsal=(0.2, 0.82, 0.08), pect=0.2, eye=0.045, iris=0xffcf40, subsurf=1, seg=16, rings=12))
+
+    # Тунець: темна спина, срібне черево, жовті плавнички
+    def tuna_extra(r, L, y0, pw, pt, pb):
+        for i in range(6):
+            t = 0.66 + i * 0.045
+            y = y0 + (t - 0.5) * L
+            for sgn in (1, -1):
+                z = (pt(t) if sgn > 0 else -pb(t)) * 0.9
+                poly([(y - 0.015, z), (y + 0.02, z + sgn * 0.045), (y + 0.03, z)], "yz", 0, 0.008) \
+                    .color(M(0xf2c94c, 0.4)).obj(f"fish_tuna_let{i}{sgn}", r)
+
+    make_fish("fish_tuna", dict(L=1.05, W=0.12, Ht=0.17, Hb=0.16, taper=0.82, top=0x1d2f5e, mid=0xb7c6d4, belly=0xe6edf2,
+                                fin=0x52607a, tailc=0x1d2f5e, dfin=0xf2c94c, tail="crescent", tl=0.26, th=0.32, split=0.15,
+                                dorsal=(0.3, 0.45, 0.14), anal=(0.55, 0.65, 0.1), pect=0.22, eye=0.04, extra=tuna_extra,
+                                subsurf=1, seg=16, rings=12))
+
+    # Риба-ліхтарик: темна, великі очі, світні цятки
+    def lantern_extra(r, L, y0, pw, pt, pb):
+        for i in range(8):
+            t = 0.2 + i * 0.08
+            y = y0 + (t - 0.5) * L
+            for side in (-1, 1):
+                sphere(6, 4, 0.018).color(M(0x7ff9ff, 0.2)).move(side * pw(t) * 0.7, y, -pb(t) * 0.55) \
+                    .obj(f"fish_lantern_dot{i}{side}", r)
+
+    make_fish("fish_lantern", dict(L=0.9, W=0.08, Ht=0.15, Hb=0.14, top=0x23304a, mid=0x4c5a74, belly=0x8896ac, fin=0x3a4a6a,
+                                   tail="fork", dorsal=(0.35, 0.5, 0.08), pect=0.14, eye=0.085, iris=0x7ff9ff,
+                                   extra=lantern_extra, seg=14, rings=10))
+
+    # Губан-чистильник: синя спина, чорна смуга вздовж тіла, біле черево
+    def cleaner_pat(f, c, t, zn):
+        if t > 0.06 and abs(zn - 0.05) < 0.16 + 0.22 * t:
+            return M(0x0d1620, 0.4)
+        return None
+
+    make_fish("fish_cleaner", dict(L=0.95, W=0.07, Ht=0.12, Hb=0.11, taper=0.55, top=0x3aa0ff, mid=0x7cc4ff, belly=0xeaf4ff,
+                                   fin=0x3aa0ff, tailc=0x0d1620, pattern=cleaner_pat, tail="round", tl=0.2, th=0.12,
+                                   dorsal=(0.2, 0.85, 0.05), anal=(0.55, 0.85, 0.04), pect=0.15, eye=0.05, iris=0x1a1a1a,
+                                   seg=16, rings=12))
+
+
+# ---------------------------------------------------------------- великі тварини
+
+def build_dolphin():
+    r = root("dolphin")
+    L = 2.5
+    pw = lambda t: curve([(0, 0.0), (0.04, 0.05), (0.1, 0.08), (0.2, 0.22), (0.42, 0.3), (0.65, 0.22), (0.85, 0.08), (1.0, 0.03)], t)
+    pt = lambda t: curve([(0, 0.0), (0.04, 0.05), (0.1, 0.09), (0.16, 0.25), (0.42, 0.32), (0.65, 0.25), (0.85, 0.12), (1.0, 0.03)], t)
+    pb = lambda t: curve([(0, 0.0), (0.04, 0.04), (0.1, 0.07), (0.2, 0.22), (0.42, 0.3), (0.65, 0.2), (0.85, 0.1), (1.0, 0.03)], t)
+    zc = lambda t: -0.04 * (1 - smooth(0.0, 0.2, t))
+    b = body(pw, pt, pb, L, 22, 16, zc)
+    b.color(countershade(L, 0, pt, pb, M(0x4e6274, 0.35), M(0x8a9cad, 0.3), M(0xe4ebf0, 0.35), 0.35, -0.2))
+    b.obj("dolphin_body", r, True, 1)
+    grey = M(0x55697b, 0.35)
+    poly([(-0.12, 0.27), (0.05, 0.4), (0.25, 0.58), (0.2, 0.47), (0.25, 0.3)], "yz", 0, 0.03).color(grey).obj("dolphin_dorsal", r)
+    fl = [(0.0, 1.08), (0.18, 1.16), (0.42, 1.3), (0.47, 1.36), (0.32, 1.35), (0.12, 1.32), (0.0, 1.38)]
+    fl = fl + [(-x, y) for x, y in reversed(fl[1:-1])]
+    poly(fl, "xy", 0, 0.03).color(grey).obj("dolphin_flukes", r)
+    for side in (-1, 1):
+        poly([(0, 0), (0.28, 0.1), (0.36, 0.2), (0.12, 0.14)], "xy", 0, 0.025).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .rot("Y", side * 0.55).move(side * 0.2, -0.45, -0.16).color(grey).obj("dolphin_pect", r)
+        eye(r, side * 0.16, -0.85, 0.02, 0.025, 0x3b2a1a, f"dolphin_eye{side}")
+    cyl(8, 0.025, depth=0.01).color(M(0x1a1f24)).move(0, -0.62, 0.3).obj("dolphin_blow", r)
+
+
+def build_whale():
+    r = root("whale")
+    L = 9.6
+    pw = lambda t: curve([(0, 0.0), (0.02, 0.45), (0.12, 0.85), (0.35, 1.35), (0.6, 1.1), (0.82, 0.38), (1.0, 0.12)], t)
+    pt = lambda t: curve([(0, 0.0), (0.02, 0.2), (0.12, 0.55), (0.35, 1.25), (0.6, 1.1), (0.82, 0.45), (1.0, 0.12)], t)
+    pb = lambda t: curve([(0, 0.0), (0.02, 0.3), (0.15, 0.95), (0.35, 1.3), (0.6, 0.95), (0.82, 0.35), (1.0, 0.1)], t)
+
+    def grooves(f, c, t, zn):
+        if zn < -0.35 and t < 0.55:
+            return M(0xd5dee5, 0.5) if int((c.x + 5) / 0.16) % 2 == 0 else M(0x93a3af, 0.5)
+        return None
+
+    b = body(pw, pt, pb, L, 26, 18)
+    b.color(countershade(L, 0, pt, pb, M(0x22313f, 0.5), M(0x3b4f63, 0.5), M(0xcfd9e0, 0.5), 0.1, -0.35, grooves))
+    b.obj("whale_body", r, True, 1)
+    knob = M(0x2c3d4d, 0.6)
+    rr = random.Random(9)
+    for i in range(14):
+        t = 0.02 + rr.random() * 0.13
+        y = (t - 0.5) * L
+        x = (rr.random() - 0.5) * pw(t) * 1.0
+        z = pt(t) * math.sqrt(max(0, 1 - (x / max(pw(t), 0.01)) ** 2)) * 0.97
+        sphere(6, 4, 0.08 + rr.random() * 0.05).color(knob).move(x, y, z).obj(f"whale_knob{i}", r)
+    dark, light = M(0x22313f, 0.5), M(0xdfe6ea, 0.5)
+    fl = [(0.0, 4.4), (0.6, 4.55), (1.4, 4.8), (1.9, 5.1), (1.7, 5.25), (1.2, 5.15), (0.8, 5.22), (0.4, 5.12), (0.0, 5.2)]
+    fl = fl + [(-x, y) for x, y in reversed(fl[1:-1])]
+    poly(fl, "xy", 0, 0.12).color(lambda f: light if f.normal.z < -0.5 else dark).obj("whale_flukes", r)
+    poly([(1.5, 0.95), (1.85, 1.35), (2.1, 1.0), (2.05, 0.95)], "yz", 0, 0.12).color(dark).obj("whale_dorsal", r)
+    for side in (-1, 1):
+        pts = [(0, 0.1)]
+        for i in range(1, 9):
+            u = i / 8
+            pts.append((u * 3.2, 0.1 - 0.25 * u + (0.07 if i % 2 else 0.0)))
+        pts += [(3.3, -0.3), (2.6, -0.55), (1.6, -0.7), (0.7, -0.68), (0.05, -0.5)]
+        poly(pts, "xy", 0, 0.1).xf(lambda c, s=side: (c.x * s, c.y, c.z)).rot("Z", side * 0.35).rot("Y", side * 0.45) \
+            .move(side * 1.05, -1.4, -0.65).color(light).obj("whale_pect", r)
+        eye(r, side * 1.05, -2.35, -0.25, 0.09, 0x3b2a1a, f"whale_eye{side}")
+
+
+def build_turtle():
+    r = root("turtle")
+    rr = random.Random(3)
+    shells = [M(0x6b5530, 0.55), M(0x7d6538, 0.55), M(0x5a4626, 0.55), M(0x8a7040, 0.55)]
+
+    def shell_shape(c):
+        x, y, z = c.x, c.y, c.z
+        z = z * 0.55 if z > 0 else z * 0.14
+        return (x * 1.0, y * 1.25, z)
+
+    cache = {}
+
+    def shell_col(f):
+        c = center(f)
+        if f.normal.z < -0.4:
+            return M(0xd9c99a, 0.6)
+        if abs(c.z) < 0.035:
+            return M(0x9a7d48, 0.55)
+        key = (round(math.atan2(c.y, c.x) * 2.2), round(c.z * 14))
+        if key not in cache:
+            cache[key] = shells[rr.randrange(len(shells))]
+        return cache[key]
+
+    sphere(20, 10, 0.5).xf(shell_shape).color(shell_col).obj("turtle_shell", r, False)
+    skin = [M(0x8a9a6a, 0.6), M(0x6b7a4c, 0.6), M(0xa5b07e, 0.6)]
+    sk = lambda f: skin[hash((round(center(f).x * 40), round(center(f).y * 40))) % 3]
+    sphere(12, 8, 0.5).scale(0.17, 0.26, 0.14).move(0, -0.8, 0.03).color(sk).obj("turtle_head", r, True)
+    limb((0, -0.55, 0.0), (0, -0.7, 0.02), 0.1, 0.09).color(sk).obj("turtle_neck", r, True)
+    for side in (-1, 1):
+        eye(r, side * 0.11, -0.9, 0.07, 0.03, 0x3a2a10, f"turtle_eye{side}")
+
+        def front(c, s=side):
+            u = max(0.0, c.x) / 0.6
+            return (s * c.x, c.y * (1 - 0.65 * u) + 0.3 * u * u, c.z * (1 - 0.5 * u))
+
+        box(0.6, 0.2, 0.05).move(0.3, 0, 0).xf(front).move(side * 0.36, -0.32, -0.02).color(sk).obj("turtle_ffl", r, True)
+
+        def rear(c, s=side):
+            u = max(0.0, c.x) / 0.26
+            return (s * c.x, c.y * (1 - 0.5 * u) + 0.12 * u, c.z)
+
+        box(0.26, 0.15, 0.04).move(0.13, 0, 0).xf(rear).rot("Z", -side * 0.5).move(side * 0.28, 0.5, -0.03) \
+            .color(sk).obj("turtle_rfl", r, True)
+    cyl(6, 0.05, 0.0, 0.18).rot("X", math.pi / 2).move(0, 0.68, -0.02).color(sk).obj("turtle_tail", r)
+
+
+def build_ray():
+    r = root("ray")
+    p = sphere(24, 12, 0.5)
+    rr = random.Random(4)
+
+    def f(c):
+        x, y, z = c.x, -c.z, c.y
+        t = y + 0.5
+        rad = math.hypot(x, z)
+        dx, dz = (x / rad, z / rad) if rad > 1e-6 else (0.0, 0.0)
+        R = 1.0 if rad > 1e-6 else 0.0
+        wt = (0.08 + 1.12 * (t / 0.38) ** 0.8) if t < 0.38 else (1.2 * max(0.0, 1 - (t - 0.38) / 0.62) ** 1.1 + 0.03)
+        th = 0.13 * math.sin(math.pi * t) ** 0.6 + 0.01
+        nx = dx * wt * R
+        nz = dz * th * (1 - 0.88 * abs(dx) ** 1.5) * R - 0.09 * (nx / 1.2) ** 2
+        return (nx, y * 1.4, nz)
+
+    cache = {}
+
+    def col(fc):
+        if fc.normal.z < -0.2:
+            return M(0xf0f3f5, 0.5)
+        if fc.index not in cache:
+            cache[fc.index] = rr.random() < 0.12
+        return M(0xa9b8c4, 0.5) if cache[fc.index] else M(0x4a5866, 0.5)
+
+    p.xf(f).color(col).obj("ray_body", r, True)
+    tube(6, 0.035, 0.004, 1.6, 4).rot("X", -math.pi / 2).move(0, 0.62, 0).color(M(0x3a4652)).obj("ray_tail", r, True)
+    for side in (-1, 1):
+        sphere(8, 5, 0.035).color(M(0x10151a, 0.2)).move(side * 0.12, -0.44, 0.08).obj("ray_eye", r, True)
+
+
+def build_sunfish():
+    r = root("sunfish")
+    pw = lambda t: 0.17 * math.sqrt(max(0, 1 - (2 * t - 1) ** 2)) ** 0.6
+    ph = lambda t: 0.72 * math.sqrt(max(0, 1 - (2 * t - 1) ** 2)) ** 0.7
+    b = body(pw, ph, ph, 1.1, 18, 12)
+    b.xf(lambda c: (c.x, min(c.y, 0.32), c.z))
+    rr = random.Random(6)
+    b.color(lambda f: M(0xd8d3c8, 0.5) if rr.random() < 0.25 else M(0xb8b3a6, 0.5)).obj("sunfish_body", r, True, 1)
+    fin = M(0x8c8577, 0.5)
+    poly([(0.0, 0.6), (0.18, 1.45), (0.3, 1.38), (0.3, 0.55)], "yz", 0, 0.04).color(fin).obj("sunfish_dorsal", r)
+    poly([(0.0, -0.6), (0.18, -1.45), (0.3, -1.38), (0.3, -0.55)], "yz", 0, 0.04).color(fin).obj("sunfish_anal", r)
+    pts = [(0.3, 0.62)]
+    for i in range(9):
+        z = 0.62 - i * 0.155
+        pts.append((0.45 + (0.04 if i % 2 else 0.0), z))
+    pts.append((0.3, -0.62))
+    poly(pts, "yz", 0, 0.035).color(fin).obj("sunfish_clavus", r)
+    for side in (-1, 1):
+        eye(r, side * 0.11, -0.36, 0.12, 0.055, 0xc9c9c0, f"sunfish_eye{side}")
+        poly([(0, 0), (0.1, 0.06), (0.12, 0.16), (0.02, 0.1)], "xy", 0, 0.015).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .move(side * 0.14, -0.2, 0.0).color(fin).obj("sunfish_pect", r)
+    cyl(8, 0.04, depth=0.05).rot("X", math.pi / 2).move(0, -0.55, 0.0).color(M(0x5d574c)).obj("sunfish_mouth", r)
+
+
+def build_crab():
+    r = root("crab")
+    shell, dark, under, tip = M(0xd8452e, 0.45), M(0xa8301e, 0.5), M(0xf0b090, 0.6), M(0x2b1a12, 0.3)
+    rr = random.Random(8)
+
+    def carapace(c):
+        x, y, z = c.x, c.y, c.z
+        a = math.atan2(y, x)
+        k = 1 + (0.06 * math.sin(a * 9) if abs(z) < 0.15 and y < 0 else 0)
+        return (x * 0.84 * k, y * 0.62 * k, z * 0.3 + 0.2)
+
+    sphere(18, 9, 0.5).xf(carapace).color(lambda f: under if f.normal.z < -0.3 else (dark if rr.random() < 0.15 else shell)) \
+        .obj("crab_shell", r, True)
+    leg = M(0xe05a3a, 0.5)
+    for side in (-1, 1):
+        for i in range(4):
+            y = -0.1 + i * 0.1
+            hip = (side * 0.34, y, 0.17)
+            knee = (side * 0.62, y + 0.06 * (i - 1.5), 0.33)
+            foot = (side * 0.82, y + 0.1 * (i - 1.5), 0.0)
+            limb(hip, knee, 0.03, 0.026, 6).color(leg).obj("crab_leg", r, True)
+            limb(knee, foot, 0.026, 0.008, 6).color(lambda f, k=knee: tip if center(f).z < 0.05 else leg).obj("crab_foot", r, True)
+        limb((side * 0.2, -0.24, 0.17), (side * 0.36, -0.46, 0.2), 0.04, 0.045, 6).color(leg).obj("crab_arm", r, True)
+        sphere(10, 6, 0.5).scale(0.2, 0.3, 0.15).move(side * 0.4, -0.58, 0.21).color(shell).obj("crab_palm", r, True)
+        cyl(6, 0.04, 0.0, 0.2).rot("X", math.pi / 2).rot("Z", math.pi).move(side * 0.36, -0.8, 0.24).color(tip).obj("crab_f1", r)
+        cyl(6, 0.035, 0.0, 0.18).rot("X", math.pi / 2).rot("Z", math.pi).move(side * 0.45, -0.78, 0.17).color(tip).obj("crab_f2", r)
+        limb((side * 0.08, -0.26, 0.26), (side * 0.11, -0.3, 0.38), 0.012, 0.012, 5).color(leg).obj("crab_stalk", r)
+        sphere(8, 5, 0.03).color(M(0x0a0a0a, 0.2)).move(side * 0.11, -0.3, 0.4).obj("crab_eye", r, True)
+
+
+def build_jelly():
+    r = root("jelly")
+
+    def bell(c):
+        x, y, z = c.x, c.y, c.z
+        rad = math.hypot(x, y)
+        a = math.atan2(y, x)
+        if z < 0:
+            z = 0.1 * (1 - (rad / 0.5) ** 2)
+        k = 1 + 0.06 * math.sin(a * 8) * (1 - smooth(0.0, 0.12, z))
+        return (x * k, y * k, z * 0.8)
+
+    sphere(24, 12, 0.5).xf(bell).color(M(0xffb3e0, 0.3)).obj("jelly_bell", r, True)
+    for i in range(4):
+        a = TAU * i / 4
+        torus(0.07, 0.022, 10, 5).move(math.cos(a) * 0.15, math.sin(a) * 0.15, 0.17).color(M(0xff6fbf, 0.3)).obj("jelly_gonad", r, True)
+        wavy_tube(6, 0.055, 0.012, 0.95, 12, lambda t, a=a: 0.06 * math.sin(t * 9 + a), lambda t, a=a: 0.06 * math.cos(t * 7 + a)) \
+            .rot("X", math.pi).move(math.cos(a) * 0.06, math.sin(a) * 0.06, 0.05).color(M(0xff8fd0, 0.3)).obj("jelly_arm", r, True)
+    for i in range(14):
+        a = TAU * i / 14
+        wavy_tube(4, 0.01, 0.004, 1.25, 10, lambda t, a=a: 0.05 * math.sin(t * 7 + a * 3)) \
+            .rot("X", math.pi).move(math.cos(a) * 0.44, math.sin(a) * 0.44, 0.02).color(M(0xffd0ea, 0.3)).obj("jelly_tent", r, True)
+
+
+# ---------------------------------------------------------------- водолаз
+
+def build_diver():
+    r = root("diver_body")
+    suit, black, tank, metal, glass = M(0xf28a3a, 0.6), M(0x1e262c, 0.7), M(0xf2d24a, 0.35), M(0xb9c2c8, 0.3, 0.8), M(0x9fe8ff, 0.1)
+    vest = M(0x22303a, 0.6)
+
+    def suit_col(f):
+        c = center(f)
+        return black if abs(c.x) > 0.13 and c.z < 0.05 else suit
+
+    sphere(18, 12, 0.5).scale(0.4, 0.86, 0.3).move(0, -0.05, 0).color(suit_col).obj("diver_torso", r, True)
+    sphere(14, 10, 0.5).scale(0.36, 0.3, 0.27).move(0, 0.34, -0.02).color(black).obj("diver_hips", r, True)
+    for s in (-1, 1):
+        limb((s * 0.1, 0.38, -0.02), (s * 0.12, 0.75, -0.06), 0.08, 0.065).color(lambda f: suit if f.normal.z > 0.6 else black) \
+            .obj("diver_thigh", r, True)
+        sphere(8, 6, 0.065).move(s * 0.12, 0.75, -0.06).color(black).obj("diver_knee", r, True)
+        limb((s * 0.12, 0.75, -0.06), (s * 0.12, 1.04, -0.02), 0.062, 0.045).color(lambda f: suit if f.normal.z > 0.6 else black) \
+            .obj("diver_calf", r, True)
+        limb((s * 0.19, -0.36, 0.0), (s * 0.29, -0.6, -0.12), 0.06, 0.05).color(suit).obj("diver_uarm", r, True)
+        limb((s * 0.29, -0.6, -0.12), (s * 0.22, -0.82, -0.2), 0.05, 0.04).color(black).obj("diver_farm", r, True)
+        sphere(8, 6, 0.048).scale(1, 1.4, 0.8).move(s * 0.21, -0.87, -0.22).color(black).obj("diver_hand", r, True)
+    box(0.04, 0.06, 0.03).move(-0.24, -0.78, -0.17).color(M(0x2a2a2a, 0.3)).obj("diver_comp", r)
+    sphere(14, 10, 0.13).scale(1, 1.1, 1).move(0, -0.6, 0.06).color(black).obj("diver_head", r, True)
+    box(0.22, 0.06, 0.11).move(0, -0.73, 0.04).color(black).obj("diver_maskf", r)
+    box(0.18, 0.02, 0.08).move(0, -0.765, 0.04).color(glass).obj("diver_glass", r)
+    limb((0, -0.72, -0.06), (0, -0.78, -0.07), 0.03, 0.03).color(black).obj("diver_reg", r)
+    # балон на спині
+    tube(14, 0.1, 0.1, 0.56, 1).rot("X", math.pi / 2).move(0, 0.27, 0.22).color(tank).obj("diver_tank", r, True)
+    sphere(14, 8, 0.1).scale(1, 0.6, 1).move(0, -0.29, 0.22).color(tank).obj("diver_tank_top", r, True)
+    sphere(14, 8, 0.1).scale(1, 0.6, 1).move(0, 0.27, 0.22).color(tank).obj("diver_tank_bot", r, True)
+    limb((0, -0.34, 0.22), (0, -0.42, 0.24), 0.03, 0.03).color(metal).obj("diver_valve", r)
+    sphere(8, 6, 0.04).move(0.04, -0.42, 0.25).color(metal).obj("diver_stage", r, True)
+    for y in (-0.15, 0.12):
+        torus(0.105, 0.012, 16, 4).rot("X", math.pi / 2).move(0, y, 0.22).color(black).obj("diver_strap", r)
+    hose = [(0.04, -0.42, 0.25), (0.12, -0.5, 0.2), (0.12, -0.62, 0.05), (0.04, -0.74, -0.06)]
+    for a, b in zip(hose, hose[1:]):
+        limb(a, b, 0.012, 0.012, 5).color(black).obj("diver_hose", r)
+    sphere(14, 8, 0.5).scale(0.44, 0.7, 0.2).move(0, -0.08, 0.12).color(vest).obj("diver_vest", r, True)
+    torus(0.19, 0.025, 16, 5).scale(1.05, 0.8, 1).rot("X", math.pi / 2).move(0, 0.24, -0.01).color(black).obj("diver_belt", r)
+    for s in (-1, 1):
+        box(0.06, 0.05, 0.05).move(s * 0.17, 0.24, 0.02).color(M(0x6c7478, 0.4, 0.5)).obj("diver_weight", r)
+
+    f = root("diver_fin")
+    yel, rail = M(0xf2d24a, 0.4), M(0x1e262c, 0.5)
+    box(0.11, 0.2, 0.08).move(0, 0.06, -0.01).color(black).obj("fin_pocket", f)
+    blade = [(-0.05, 0.12), (0.05, 0.12), (0.12, 0.6), (0.03, 0.56), (0.0, 0.6), (-0.03, 0.56), (-0.12, 0.6)]
+    poly(blade, "xy", -0.02, 0.012).color(yel).obj("fin_blade", f)
+    for s in (-1, 1):
+        limb((s * 0.05, 0.12, -0.02), (s * 0.12, 0.6, -0.02), 0.012, 0.008, 5).color(rail).obj("fin_rail", f)
+
+
+# ---------------------------------------------------------------- човен
+
+def build_boat():
+    r = root("boat")
+    stations = [(-3.6, 0.02, 1.3, 0.12), (-3.2, 0.48, 1.18, 0.5), (-2.6, 0.95, 1.06, 0.72), (-1.6, 1.25, 0.96, 0.82),
+                (-0.4, 1.35, 0.9, 0.82), (1.0, 1.35, 0.88, 0.74), (2.4, 1.28, 0.88, 0.56), (3.3, 1.18, 0.9, 0.36)]
+
+    def at(y):
+        ys = [s[0] for s in stations]
+        y = min(max(y, ys[0]), ys[-1])
+        for a, b in zip(stations, stations[1:]):
+            if y <= b[0]:
+                k = (y - a[0]) / (b[0] - a[0])
+                return tuple(lerp(a[i], b[i], k) for i in range(1, 4))
+        return stations[-1][1:]
+
+    def ring(y):
+        w, hd, d = at(y)
+        zs = [-d, -0.94 * d, -0.78 * d, -0.55 * d, -0.3 * d, -0.06, 0.06, 0.32, 0.45, hd - 0.12, hd]
+        pts = []
+        for z in zs:
+            if z < 0:
+                x = w * max(0.0, 1 - (abs(z) / d) ** 2.2) ** 0.5
+            else:
+                x = w * (1 + 0.04 * z / max(hd, 0.1))
+            pts.append((x, z))
+        return [(-x, z) for x, z in reversed(pts)] + pts[1:]
+
+    n = 26
+    ys = [lerp(stations[0][0], stations[-1][0], i / (n - 1)) for i in range(n)]
+    bm = bmesh.new()
+    rows = []
+    for y in ys:
+        rows.append([bm.verts.new((x, y, z)) for x, z in ring(y)])
+    m = len(rows[0])
+    for i in range(n - 1):
+        for k in range(m - 1):
+            bm.faces.new((rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], rows[i + 1][k]))
+    bm.faces.new(rows[-1])  # транец
+    bm.faces.new([rows[i][0] for i in range(n)] + [rows[i][-1] for i in reversed(range(n))])  # палуба
+    hull = Part(bm)
+    hull.tri()
+
+    def hull_col(f):
+        c = center(f)
+        if abs(f.normal.z) > 0.95 and c.z > 0.7:
+            return M(0xb08a5a, 0.7)  # дерев'яна палуба
+        if c.z < -0.06:
+            return M(0xb3352b, 0.6)
+        if c.z < 0.06:
+            return M(0x1a1a1a, 0.5)
+        if 0.32 < c.z < 0.45:
+            return M(0x1f4e8c, 0.4)
+        return M(0xf2f0ea, 0.35)
+
+    hull.color(hull_col).obj("boat_hull", r, True)
+    # кіль, гвинт, кермо
+    kb = bmesh.new()
+    krow = []
+    for y in [lerp(-3.0, 2.9, i / 12) for i in range(13)]:
+        d = at(y)[2]
+        krow.append([kb.verts.new((x, y, z)) for x, z in ((0.04, -d + 0.05), (0.04, -d - 0.16), (-0.04, -d - 0.16), (-0.04, -d + 0.05))])
+    for i in range(len(krow) - 1):
+        for k in range(4):
+            kb.faces.new((krow[i][k], krow[i][(k + 1) % 4], krow[i + 1][(k + 1) % 4], krow[i + 1][k]))
+    kb.faces.new(krow[0][::-1])
+    kb.faces.new(krow[-1])
+    Part(kb).color(M(0x8a2a22, 0.6)).obj("boat_keel", r)
+    bronze = M(0xc9a04a, 0.3, 0.9)
+    limb((0, 2.6, -0.62), (0, 3.08, -0.5), 0.03, 0.03).color(M(0x9aa0a6, 0.3, 0.9)).obj("boat_shaft", r)
+    cyl(10, 0.07, 0.04, 0.14).rot("X", math.pi / 2).move(0, 3.1, -0.5).color(bronze).obj("boat_hub", r, True)
+    for i in range(3):
+        box(0.24, 0.02, 0.1).move(0.13, 0, 0).rot("X", 0.5).rot("Y", TAU * i / 3).move(0, 3.1, -0.5).color(bronze).obj("boat_blade", r)
+    box(0.03, 0.28, 0.5).move(0, 3.38, -0.42).color(M(0x8a2a22, 0.6)).obj("boat_rudder", r)
+    # рубка
+    white, glass, trim = M(0xf4f2ec, 0.35), M(0x1f3a4f, 0.1), M(0x2b3a44, 0.5)
+
+    def cabin(c):
+        k = 1 - 0.06 * max(0.0, c.z)
+        return (c.x * k, c.y - (0.12 * max(0.0, c.z) if c.y < 0 else 0), c.z)
+
+    box(1.9, 2.0, 1.1).move(0, 0, 0.55).xf(cabin).move(0, -0.4, 0.86).color(white).obj("boat_cabin", r)
+    box(2.1, 2.3, 0.08).move(0, -0.4, 2.0).color(white).obj("boat_roof", r)
+    for i in range(3):
+        x = (i - 1) * 0.55
+        box(0.45, 0.04, 0.42).rot("X", -0.12).move(x, -1.37, 1.55).color(glass).obj("boat_wf", r)
+    for s in (-1, 1):
+        for y in (-0.9, -0.1):
+            box(0.04, 0.55, 0.38).move(s * 0.9, y, 1.5).color(glass).obj("boat_ws", r)
+        torus(0.22, 0.05, 16, 6).rot("Y", math.pi / 2).move(s * 0.93, 0.35, 1.35) \
+            .color(lambda f: M(0xff6a2a, 0.5) if int((math.atan2(center(f).z - 1.35, center(f).y - 0.35) + 4) / 0.785) % 2 else white) \
+            .obj("boat_lifering", r)
+    box(0.6, 0.05, 0.9).move(0, 0.62, 1.3).color(trim).obj("boat_door", r)
+    # щогла з радаром і вогнями
+    limb((0, -0.3, 2.04), (0, -0.3, 3.2), 0.04, 0.03).color(white).obj("boat_mast", r)
+    limb((-0.4, -0.3, 2.9), (0.4, -0.3, 2.9), 0.02, 0.02).color(white).obj("boat_spar", r)
+    sphere(14, 8, 0.24).scale(1, 1, 0.45).move(0, -0.3, 2.35).color(white).obj("boat_radar", r, True)
+    sphere(8, 6, 0.05).move(-0.4, -0.3, 2.95).color(M(0xff3030, 0.2)).obj("boat_lred", r, True)
+    sphere(8, 6, 0.05).move(0.4, -0.3, 2.95).color(M(0x30ff60, 0.2)).obj("boat_lgreen", r, True)
+    sphere(8, 6, 0.05).move(0, -0.3, 3.22).color(M(0xffffff, 0.2)).obj("boat_ltop", r, True)
+    poly([(0, 3.05), (0.5, 2.98), (0, 2.9)], "xz", -0.3, 0.01).color(M(0xff8a2a, 0.5)).obj("boat_pennant", r)
+    # леєри
+    rail = M(0xd8dde0, 0.3, 0.8)
+    for s in (-1, 1):
+        prev = None
+        for y in [lerp(-2.9, 3.15, i / 9) for i in range(10)]:
+            w, hd, _ = at(y)
+            p0 = (s * (w * 1.03 - 0.06), y, hd)
+            p1 = (s * (w * 1.03 - 0.06), y, hd + 0.5)
+            limb(p0, p1, 0.018, 0.018, 5).color(rail).obj("boat_post", r)
+            if prev:
+                limb(prev, p1, 0.016, 0.016, 5).color(rail).obj("boat_rail", r)
+                limb((prev[0], prev[1], prev[2] - 0.25), (p1[0], p1[1], p1[2] - 0.25), 0.012, 0.012, 5).color(rail).obj("boat_rail2", r)
+            prev = p1
+    # кран-балка над кошиком (кінчик у (−3.2, 1.6, 2.45) → у грі (−3.2, 2.45, −1.6))
+    yel = M(0xf2c230, 0.45)
+    limb((-1.1, 1.6, 0.85), (-1.1, 1.6, 2.85), 0.07, 0.06).color(yel).obj("boat_davit", r)
+    limb((-1.1, 1.6, 2.8), (-3.2, 1.6, 2.6), 0.055, 0.045).color(yel).obj("boat_arm", r)
+    limb((-1.1, 1.6, 1.9), (-2.2, 1.6, 2.68), 0.03, 0.03).color(yel).obj("boat_brace", r)
+    torus(0.1, 0.025, 14, 5).rot("X", math.pi / 2).move(-3.2, 1.6, 2.5).color(M(0x444c52, 0.4, 0.6)).obj("boat_pulley", r)
+    cyl(12, 0.16, depth=0.4).rot("Y", math.pi / 2).move(-0.75, 1.6, 1.05).color(M(0x3b4a55, 0.5)).obj("boat_winch", r, True)
+    cyl(12, 0.19, depth=0.28).rot("Y", math.pi / 2).move(-0.75, 1.6, 1.05).color(M(0xe8d27a, 0.8)).obj("boat_coil", r, True)
+    # контейнери із зібраним сміттям на кормі
+    for i, (x, y) in enumerate(((-0.45, 2.55), (0.4, 2.55), (0.4, 1.85))):
+        box(0.62, 0.62, 0.6).move(x, y, 1.18).color(M(0x2f6fb5, 0.5)).obj("boat_bin", r)
+        box(0.66, 0.66, 0.06).move(x, y, 1.5).color(M(0x3aa860, 0.5)).obj("boat_lid", r)
+    ico(2, 0.38).xf(lambda c: (c.x * (1 + 0.15 * noise.noise(c * 5)), c.y * (1 + 0.15 * noise.noise(c * 5 + Vector((3, 0, 0)))),
+                               c.z * 0.65)).move(-0.4, 1.75, 1.08) \
+        .color(lambda f: [M(0xe85a4f), M(0x6fd08a), M(0xf2f6f8), M(0x2a6fd0)][f.index % 4]).obj("boat_haul", r)
+    for s in (-1, 1):
+        for y in (-1.6, 0.2, 1.9):
+            w, hd, _ = at(y)
+            cyl(10, 0.09, depth=0.45).move(s * (w + 0.1), y, hd - 0.45).color(white).obj("boat_fender", r, True)
+
+
+# ---------------------------------------------------------------- сміття
+
+def build_trash():
+    r = root("trash_bottle")
+    prof = [(0.0, 0.0), (0.11, 0.0), (0.13, 0.03), (0.13, 0.08), (0.13, 0.12), (0.13, 0.16), (0.13, 0.2), (0.13, 0.27),
+            (0.13, 0.32), (0.11, 0.38), (0.05, 0.44), (0.045, 0.47), (0.05, 0.47), (0.05, 0.51), (0.0, 0.51)]
+    b = lathe(prof, 14)
+
+    def bcol(f):
+        z = center(f).z
+        if z > 0.465:
+            return M(0x2a6fd0, 0.4)
+        if 0.12 < z < 0.27:
+            return M(0xf2f2f2, 0.5) if z < 0.2 else M(0xd83a3a, 0.5)
+        return M(0x7fc8a0, 0.15)
+
+    b.color(bcol).move(0, 0, -0.255).rot("Y", math.pi / 2).obj("bottle", r, True)
+
+    r = root("trash_can")
+    prof = [(0.0, 0.0), (0.085, 0.0), (0.1, 0.02), (0.1, 0.06), (0.1, 0.1), (0.1, 0.14), (0.1, 0.18), (0.1, 0.235),
+            (0.088, 0.255), (0.085, 0.26), (0.0, 0.26)]
+
+    def crush(c):
+        k = 1 - 0.25 * math.exp(-((c.z - 0.13) / 0.05) ** 2) * max(0.0, c.x / 0.1)
+        return (c.x * k, c.y, c.z)
+
+    can = lathe(prof, 16).xf(crush)
+    can.color(lambda f: M(0xc9ced2, 0.3, 0.8) if center(f).z < 0.025 or center(f).z > 0.235
+              else (M(0xffffff, 0.4) if 0.1 < center(f).z < 0.14 else M(0xe23b3b, 0.35))) \
+        .move(0, 0, -0.13).obj("can", r, True)
+
+    r = root("trash_bag")
+    rr = random.Random(11)
+    bag = ico(2, 0.3)
+
+    def crumple(c):
+        n = noise.noise(c * 6) * 0.25 + noise.noise(c * 13 + Vector((5, 1, 2))) * 0.1
+        return (c.x * (1.1 + n), c.y * (1.25 + n), c.z * (0.35 + n * 0.4))
+
+    bag.xf(crumple).color(lambda f: M(0xc0d8e8, 0.3) if rr.random() < 0.15 else M(0xeef4f6, 0.3)).obj("bag", r, False)
+    for s in (-1, 1):
+        torus(0.08, 0.015, 10, 4).scale(1, 0.6, 1).rot("X", 0.8).move(s * 0.12, -0.32, 0.05).color(M(0xeef4f6, 0.3)).obj("bag_h", r)
+
+    r = root("trash_tire")
+    t = torus(0.34, 0.14, 28, 10)
+
+    def tread(c):
+        rad = math.hypot(c.x, c.y)
+        a = math.atan2(c.y, c.x)
+        if rad > 0.42:
+            k = 1 + 0.05 * (1 if math.sin(a * 28 + (0.8 if c.z > 0 else 0)) > 0 else 0)
+            return (c.x * k, c.y * k, c.z * 1.25)
+        return (c.x, c.y, c.z * 1.25)
+
+    t.xf(tread).color(lambda f: M(0x34363a, 0.8) if math.hypot(center(f).x, center(f).y) > 0.44 else M(0x232427, 0.8)).obj("tire", r, True)
+
+    r = root("trash_rings")
+    clear = M(0xe4eef2, 0.2)
+    for i in range(3):
+        for j in range(2):
+            x, y = (i - 1) * 0.16, (j - 0.5) * 0.15
+            torus(0.062, 0.011, 16, 5).scale(1.0, 0.85, 0.6).move(x, y, 0).color(clear).obj(f"rings_{i}{j}", r, True)
+    for j in (-1, 0, 1):
+        box(0.5, 0.018, 0.01).move(0, j * 0.075, 0).color(clear).obj(f"rings_bar{j}", r)
+
+    r = root("trash_barrel")
+    rust = [M(0xd9782f, 0.6), M(0xa3501f, 0.7), M(0x7a3a1a, 0.8)]
+    rr = random.Random(12)
+    bar = cyl(20, 0.33, depth=0.85)
+    bar.color(lambda f: rust[0] if rr.random() < 0.6 else rust[1 + (rr.random() < 0.4)]).rot("Y", math.pi / 2).obj("barrel", r, True)
+    for x in (-0.24, 0.24):
+        torus(0.335, 0.02, 24, 4).rot("Y", math.pi / 2).move(x, 0, 0).color(rust[1]).obj("barrel_hoop", r)
+    cyl(8, 0.04, depth=0.03).rot("Y", math.pi / 2).move(0.43, 0.15, 0.1).color(M(0x555555)).obj("barrel_bung", r)
+
+
+# ---------------------------------------------------------------- рослини, корали, каміння
+
+def build_flora():
+    # Корали білі — гра тонує їх кольором екземпляра
+    r = root("coral_branch")
+    rr = random.Random(21)
+
+    def branch(p, d, ln, rad, depth, i=[0]):
+        q = p + d * ln
+        col = lambda f: M(0xcfcfcf if center(f).z < 0.4 else 0xf4f4f4, 0.7)
+        limb(p, q, rad, rad * 0.72, 6).color(col).obj(f"cb{i[0]}", r, True)
+        i[0] += 1
+        if depth == 0:
+            sphere(6, 4, rad * 0.75).move(*q).color(M(0xffffff, 0.6)).obj(f"cbt{i[0]}", r, True)
+            return
+        for _ in range(2 + (rr.random() < 0.5)):
+            ax = Vector((rr.uniform(-1, 1), rr.uniform(-1, 1), 0)).normalized()
+            nd = (Matrix.Rotation(rr.uniform(0.35, 0.75), 3, ax) @ d).normalized()
+            branch(q, nd, ln * rr.uniform(0.62, 0.8), rad * 0.7, depth - 1)
+
+    branch(Vector((0, 0, 0)), Vector((0, 0, 1)), 0.5, 0.09, 3)
+
+    r = root("coral_brain")
+    br = ico(4, 0.5)
+
+    def brain(c):
+        if c.z < 0:
+            return (c.x, c.y, 0.0)
+        n = noise.noise(c * 4.0) + 0.5 * noise.noise(c * 8.0 + Vector((2, 7, 1)))
+        ridge = abs(math.sin(n * 7.0))
+        k = 1 - 0.12 * (1 - ridge) ** 2
+        return (c.x * k, c.y * k, c.z * 0.72 * k)
+
+    br.xf(brain).color(lambda f: M(0xf0f0f0, 0.8) if math.hypot(center(f).x, center(f).y, center(f).z / 0.72) > 0.47
+                       else M(0xa8a8a8, 0.8)).obj("brain", r, True)
+
+    r = root("coral_fan")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=14, y_segments=12, size=0.5)
+    fan = Part(bm)
+    fan.xf(lambda c: (c.x * 1.4, 0.0, (c.y + 0.5) * 1.1)).xf(lambda c: (c.x + noise.noise(c * 7) * 0.03, 0.04 * math.sin(c.x * 4),
+                                                                         c.z + noise.noise(c * 9) * 0.03))
+    for v in list(fan.bm.verts):
+        if (v.co.x / 0.7) ** 2 + ((v.co.z - 0.62) / 0.6) ** 2 > 1.0 or v.co.z < 0.08:
+            fan.bm.verts.remove(v)
+    fan.color(M(0xf2f2f2, 0.7)).obj("fan", r, False, 0, 0.022)
+    limb((0, 0, 0), (0, 0, 0.18), 0.04, 0.03, 6).color(M(0xd8d8d8, 0.7)).obj("fan_trunk", r, True)
+
+    for idx, seed in enumerate((31, 32)):
+        r = root(f"rock_{'ab'[idx]}")
+        rr = random.Random(seed)
+        off = Vector((rr.random() * 10, rr.random() * 10, rr.random() * 10))
+        rock = ico(3, 1.0)
+
+        def rshape(c, off=off):
+            n = sum(noise.noise(c * (1.3 * 2 ** o) + off) * 0.5 ** o for o in range(4))
+            v = c * (1 + 0.32 * n)
+            return (v.x, v.y * 0.85, max(v.z, -0.35) * 0.7)
+
+        greys = [M(0x6f7778, 0.9), M(0x7d8586, 0.9), M(0x656c6d, 0.9)]
+        moss = [M(0x5f6b4a, 0.9), M(0x6e7a52, 0.9)]
+        rock.xf(rshape).color(lambda f: rr.choice(moss) if f.normal.z > 0.6 else rr.choice(greys)).obj("rock", r, False)
+
+    r = root("kelp")
+    stipe = wavy_tube(5, 0.007, 0.004, 1.0, 16, lambda t: 0.05 * math.sin(t * 3))
+    stipe.color(M(0x6b5a2a, 0.7)).obj("kelp_stipe", r, True)
+    rr = random.Random(41)
+    for i in range(10):
+        z = 0.12 + i * 0.085
+        s = 1 if i % 2 else -1
+        x0 = 0.05 * math.sin(z * 3)
+        ln = 0.2 + rr.random() * 0.08
+        pts = []
+        for k in range(7):
+            u = k / 6
+            pts.append((u * ln, 0.012 + 0.025 * math.sin(math.pi * u) + 0.004 * math.sin(u * 20)))
+        pts += [(u * ln, -0.012 - 0.022 * math.sin(math.pi * u)) for u in (k / 6 for k in range(6, -1, -1))]
+        leaf = poly(pts, "xz", 0, 0.003).rot("Y", -0.9).xf(lambda c, s=s: (c.x * s, c.y, c.z)).move(x0, 0, z)
+        leaf.color(M(0x8a7a2a if i % 3 else 0x7a8a2e, 0.6)).obj(f"kelp_leaf{i}", r, False)
+        sphere(6, 4, 0.012).move(x0 + s * 0.01, 0, z).color(M(0x9a8a3a, 0.5)).obj(f"kelp_float{i}", r, True)
+
+    r = root("seagrass")
+    rr = random.Random(51)
+    greens = [M(0x4f8a3a, 0.6), M(0x6aa84a, 0.6), M(0x3f7a30, 0.6)]
+    for i in range(9):
+        a = TAU * i / 9 + rr.random() * 0.4
+        h = 0.35 + rr.random() * 0.3
+        bx, by = math.cos(a) * 0.05, math.sin(a) * 0.05
+        pts = []
+        for k in range(7):
+            u = k / 6
+            pts.append((0.012 * (1 - u * 0.7), u * h))
+        pts += [(-x, z) for x, z in reversed(pts)]
+        lean = rr.uniform(0.15, 0.5)
+        blade = poly(pts, "xz", 0, 0.003).xf(lambda c, lean=lean, h=h: (c.x + lean * (c.z / h) ** 2 * 0.3, c.y, c.z))
+        blade.rot("Z", a).move(bx, by, 0).color(greens[i % 3]).obj(f"grass{i}", r, False)
+
+
+# ---------------------------------------------------------------- сітка-примара
+
+def build_props():
+    r = root("ghost_net")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=26, y_segments=16, size=0.5)
+    net = Part(bm)
+    net.xf(lambda c: (c.x * 4.6, 0.0, (c.y + 0.5) * 2.8))
+    net.xf(lambda c: (c.x, math.sin(c.x * 1.3) * 0.25 + math.sin(c.z * 2 + c.x) * 0.15 + noise.noise(c * 2) * 0.1,
+                      c.z - 0.25 * (1 - math.cos(c.x / 2.3 * math.pi / 2)) * (c.z / 2.8)))
+    rr = random.Random(61)
+    net.color(lambda f: M(0x5f7a4a, 0.8) if rr.random() < 0.25 else M(0x8a9a82, 0.8)).obj("net_mesh", r, False, 0, 0.018)
+    for i in range(7):
+        x = -2.3 + i * 4.6 / 6
+        sphere(10, 6, 0.13).move(x, 0.25 * math.sin(x * 1.3), 2.8 - 0.25 * (1 - math.cos(x / 2.3 * math.pi / 2))) \
+            .color(M(0xff7a2f, 0.5)).obj(f"net_float{i}", r, True)
+        cyl(8, 0.05, depth=0.1).rot("Y", math.pi / 2).move(x, 0.25 * math.sin(x * 1.3), 0.0).color(M(0x3a3f44, 0.5)) \
+            .obj(f"net_lead{i}", r)
+
+
+# ---------------------------------------------------------------- станція: пилосос для сміття + заправка повітрям
+# Точки прив'язки (у грі, осі three.js): вихід шланга (0.45, 2.0, -0.35), горловина (-0.45, 1.5, -0.2),
+# клапани балонів (-0.2, 2.0, 0.85), маяк (1.0, 2.58, 0.55).
+
+def build_station():
+    r = root("station")
+    steel, dark, yel = M(0x8e989e, 0.4, 0.7), M(0x2b343a, 0.6), M(0xf2c230, 0.5)
+    blue, tank, white, green = M(0x2f6fb5, 0.45), M(0xf2d24a, 0.35), M(0xeef2f4, 0.4), M(0x3aa860, 0.4)
+    # опори і платформа
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            limb((sx * 0.95, sy * 0.95, 0.42), (sx * 1.15, sy * 1.15, 0.02), 0.06, 0.05, 8).color(dark).obj("st_leg", r, True)
+            cyl(10, 0.2, depth=0.05).move(sx * 1.15, sy * 1.15, 0.025).color(dark).obj("st_pad", r)
+    cyl(8, 1.45, depth=0.12).rot("Z", math.pi / 8).move(0, 0, 0.42).color(lambda f: steel if f.normal.z > 0.5 else dark).obj("st_deck", r)
+    torus(1.45, 0.05, 32, 6).move(0, 0, 0.48)         .color(lambda f: yel if int((math.atan2(center(f).y, center(f).x) + 4) / 0.3) % 2 else dark).obj("st_rim", r)
+    # воронка-пилосос з решіткою
+    prof = [(0.22, 0.48), (0.3, 0.75), (0.82, 1.4), (0.9, 1.48), (0.85, 1.5), (0.78, 1.42), (0.26, 0.78), (0.18, 0.52), (0.22, 0.48)]
+    fx, fy = -0.45, 0.2
+
+    def funnel_col(f):
+        c = center(f)
+        outward = f.normal.x * c.x + f.normal.y * c.y > 0
+        if not outward:
+            return M(0x1a2126, 0.7)
+        return yel if c.z > 1.28 else steel
+
+    lathe(prof, 20).color(funnel_col).move(fx, fy, 0).obj("st_funnel", r, True)
+    for yy in (-0.4, 0.0, 0.4):
+        h = math.sqrt(0.8 ** 2 - yy ** 2)
+        limb((fx - h, fy + yy, 1.46), (fx + h, fy + yy, 1.46), 0.025, 0.025, 6).color(dark).obj("st_grate", r)
+    limb((fx, fy, 0.5), (fx, fy, 0.62), 0.12, 0.12).color(steel).obj("st_neck", r, True)
+    limb((fx, fy, 0.62), (0.12, 0.35, 0.78), 0.11, 0.11).color(steel).obj("st_pipe", r, True)
+    # насос, вихід угору до шланга
+    box(0.7, 0.6, 0.6).move(0.45, 0.35, 0.78).color(blue).obj("st_pump", r)
+    torus(0.2, 0.03, 18, 5).rot("X", math.pi / 2).move(0.45, 0.04, 0.78).color(dark).obj("st_fan", r)
+    for a in range(3):
+        box(0.38, 0.02, 0.03).rot("Y", a * math.pi / 3).move(0.45, 0.04, 0.78).color(dark).obj("st_fanbar", r)
+    limb((0.45, 0.35, 1.08), (0.45, 0.35, 2.0), 0.13, 0.13).color(steel).obj("st_outlet", r, True)
+    torus(0.15, 0.04, 16, 5).move(0.45, 0.35, 1.98).color(dark).obj("st_flange", r)
+    # стійка з балонами повітря
+    for i, x in enumerate((-0.55, -0.2, 0.15)):
+        tube(14, 0.16, 0.16, 1.25, 4).move(x, -0.85, 0.5)             .color(lambda f: green if 1.45 < center(f).z < 1.58 else tank).obj(f"st_tank{i}", r, True)
+        sphere(14, 8, 0.16).scale(1, 1, 0.6).move(x, -0.85, 1.75).color(tank).obj(f"st_dome{i}", r, True)
+        limb((x, -0.85, 1.83), (x, -0.85, 1.95), 0.03, 0.03).color(steel).obj(f"st_valve{i}", r)
+        torus(0.06, 0.012, 10, 4).move(x, -0.85, 1.92).color(M(0xd83a3a, 0.4)).obj(f"st_wheel{i}", r)
+    limb((-0.6, -0.85, 1.95), (0.32, -0.85, 1.95), 0.04, 0.04).color(steel).obj("st_manifold", r)
+    for z in (0.9, 1.5):
+        limb((-0.78, -0.62, z), (0.38, -0.62, z), 0.025, 0.025).color(dark).obj("st_rack", r)
+    hose = [(0.32, -0.85, 1.95), (0.55, -0.75, 1.7), (0.65, -0.55, 1.2), (0.78, -0.3, 1.35), (0.8, -0.2, 1.5)]
+    for a, b in zip(hose, hose[1:]):
+        limb(a, b, 0.025, 0.025, 6).color(dark).obj("st_reghose", r)
+    box(0.08, 0.06, 0.06).move(0.8, -0.18, 1.52).color(dark).obj("st_mouth", r)
+    cyl(16, 0.09, depth=0.03).rot("X", math.pi / 2).move(-0.2, -1.03, 1.95).color(white).obj("st_gauge", r)
+    box(0.012, 0.012, 0.07).rot("Y", 0.6).move(-0.2, -1.05, 1.97).color(M(0xd83a3a, 0.4)).obj("st_needle", r)
+    # маяк, щоб станцію було видно в каламутній воді
+    limb((1.0, -0.55, 0.48), (1.0, -0.55, 2.5), 0.04, 0.035).color(steel).obj("st_mast", r)
+    sphere(10, 6, 0.1).move(1.0, -0.55, 2.58).color(M(0xffb020, 0.2)).obj("st_beacon", r, True)
+    torus(0.12, 0.012, 12, 4).move(1.0, -0.55, 2.58).color(dark).obj("st_cage", r)
+    # табличка зі стрілкою «скидай сюди»
+    limb((1.2, 0.3, 0.48), (1.2, 0.3, 1.0), 0.03, 0.03).color(dark).obj("st_post", r)
+    box(0.05, 0.7, 0.5).move(1.2, 0.3, 1.2).color(blue).obj("st_panel", r)
+    arrow = [(-0.08, 1.38), (0.08, 1.38), (0.08, 1.22), (0.18, 1.22), (0.0, 1.02), (-0.18, 1.22), (-0.08, 1.22)]
+    poly([(y + 0.3, z) for y, z in arrow], "yz", 1.23, 0.01).color(white).obj("st_arrow", r)
+
+
+# ---------------------------------------------------------------- збірка
+
+build_fish()
+build_dolphin()
+build_whale()
+build_turtle()
+build_ray()
+build_sunfish()
+build_crab()
+build_jelly()
+build_diver()
+build_boat()
+build_trash()
+build_flora()
+build_props()
+build_station()
+
+roots = [o for o in scene.objects if o.parent is None]
+print("MODELS:", len(roots), sorted(o.name for o in roots))
+total = 0
+for o in roots:
+    tris = sum(len(c.data.loop_triangles) if (c.data.calc_loop_triangles() or True) else 0 for c in o.children if c.type == "MESH")
+    total += tris
+    print(f"  {o.name:16s} parts={len(o.children):3d} tris={tris}")
+print("TOTAL TRIS:", total)
+
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", use_selection=True, export_apply=True)
+print("EXPORTED", OUT, os.path.getsize(OUT), "bytes")
+
+# ---------------------------------------------------------------- прев'ю-аркуш
+if PREVIEW:
+    os.makedirs(PREVIEW, exist_ok=True)
+    only = argv[2] if len(argv) > 2 else None
+    if only:
+        for o in roots:
+            if o.name != only:
+                for c in [o] + list(o.children):
+                    c.hide_render = True
+        roots = [o for o in roots if o.name == only]
+    cols = 6 if not only else 1
+    cell = 3.0
+    for i, o in enumerate(sorted(roots, key=lambda o: o.name)):
+        pts = [c.matrix_world @ Vector(b) for c in o.children if c.type == "MESH" for b in c.bound_box]
+        mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+        mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+        size = max((mx - mn).length, 1e-3)
+        k = 2.4 / size
+        ctr = (mn + mx) / 2
+        o.scale = (k, k, k)
+        o.location = Vector(((i % cols) * cell, -(i // cols) * cell * 0.0, -(i // cols) * cell)) - ctr * k
+        o.rotation_euler = (0, 0, 0)
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    coll.objects.link(cam)
+    rows = math.ceil(len(roots) / cols)
+    cam.data.type = "ORTHO"
+    cam.data.ortho_scale = cols * cell * 1.02
+    cx, cz = (cols - 1) * cell / 2, -(rows - 1) * cell / 2
+    # Вигляд спереду-збоку-зверху
+    cam.location = (cx + 20, -20, cz + 14)
+    direction = Vector((cx, 0, cz)) - cam.location
+    cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.camera = cam
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.display.shading.color_type = "MATERIAL"
+    scene.display.shading.light = "STUDIO"
+    scene.render.resolution_x = 1800
+    scene.render.resolution_y = int(1800 * rows / cols * 0.95) + 200
+    scene.render.filepath = os.path.join(PREVIEW, "models.png")
+    bpy.ops.render.render(write_still=True)
+    print("PREVIEW", scene.render.filepath)

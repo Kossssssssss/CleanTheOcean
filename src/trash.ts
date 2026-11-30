@@ -1,0 +1,420 @@
+import * as THREE from 'three';
+import { WORLD, BAND_COUNT, bandOf } from './config';
+import { heightAt } from './world';
+import { model } from './assets';
+import { modelMaterial } from './water';
+
+interface TrashKind {
+  slots: number;
+  value: number;
+  model: string;
+  minZ: number;
+  weight: number;
+  /** Імовірність, що предмет дрейфує в товщі води, а не лежить на дні. */
+  float: number;
+}
+
+const KINDS: TrashKind[] = [
+  { slots: 1, value: 1, model: 'trash_bottle', minZ: 0, weight: 4, float: 0.35 },
+  { slots: 1, value: 1, model: 'trash_can', minZ: 0, weight: 4, float: 0.1 },
+  { slots: 1, value: 2, model: 'trash_bag', minZ: 12, weight: 3, float: 0.7 },
+  { slots: 1, value: 2, model: 'trash_rings', minZ: 0, weight: 2.5, float: 0.8 },
+  { slots: 2, value: 4, model: 'trash_tire', minZ: 36, weight: 2, float: 0 },
+  { slots: 3, value: 7, model: 'trash_barrel', minZ: 80, weight: 1.5, float: 0 },
+];
+
+/**
+ * idle — лежить на дні; flying — летить у сітку водолаза; claimed — за ним пливе помічник;
+ * towed — його несе помічник; carried — у мішку; gone — здано.
+ */
+export type TrashState = 'idle' | 'flying' | 'claimed' | 'towed' | 'carried' | 'gone';
+
+export interface TrashItem {
+  id: number;
+  kind: number;
+  index: number;
+  home: THREE.Vector3;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  band: number;
+  value: number;
+  slots: number;
+  state: TrashState;
+  /** Чи зайняв цей предмет місце в мішку водолаза заздалегідь. */
+  reserved: boolean;
+  /** Дрейфує в товщі води: амплітуди x/z, швидкість, фаза. */
+  drift: [number, number, number, number] | null;
+  base: THREE.Quaternion;
+}
+
+const GLINT_VERT = /* glsl */ `
+attribute float aPhase;
+attribute float aAlive;
+uniform float uTime;
+uniform float uScale;
+varying float vA;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  float dist = max(-mv.z, 0.1);
+  float tw = 0.5 + 0.5 * sin(uTime * 2.2 + aPhase);
+  tw = tw * tw * tw;
+  vA = aAlive * (0.35 + 0.65 * tw) * (1.0 - smoothstep(24.0, 42.0, dist));
+  gl_PointSize = uScale * (0.55 + 0.6 * tw) * aAlive / dist;
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const GLINT_FRAG = /* glsl */ `
+varying float vA;
+void main() {
+  vec2 p = gl_PointCoord - 0.5;
+  float r = length(p);
+  float core = smoothstep(0.5, 0.0, r);
+  float rays = max(smoothstep(0.07, 0.0, abs(p.x)), smoothstep(0.07, 0.0, abs(p.y))) * smoothstep(0.5, 0.05, r);
+  float a = (core * core * core + rays * 0.8) * vA;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(vec3(1.0, 0.96, 0.78) * a, a);
+}`;
+
+/** Усе сміття — по одному InstancedMesh на тип + один шар відблисків. */
+export class TrashField {
+  readonly items: TrashItem[] = [];
+  /** Місця мішка, зайняті предметами, що вже летять/пливуть до водолаза. */
+  reserved = 0;
+  private readonly meshes: THREE.InstancedMesh[] = [];
+  private readonly bandTotal = new Array<number>(BAND_COUNT).fill(0);
+  private readonly bandGone = new Array<number>(BAND_COUNT).fill(0);
+  private readonly dummy = new THREE.Object3D();
+  private readonly alive: Float32Array;
+  private readonly glintPos: Float32Array;
+  private readonly tq = new THREE.Quaternion();
+  private readonly sucking: { it: TrashItem; t: number; from: THREE.Vector3; to: THREE.Vector3 }[] = [];
+  private readonly te = new THREE.Euler();
+  private t = 0;
+  private readonly glintGeo: THREE.BufferGeometry;
+  private readonly glintMat: THREE.ShaderMaterial;
+
+  constructor(scene: THREE.Scene, rand: () => number, count = 260) {
+    const perKind = KINDS.map(() => 0);
+    const e = new THREE.Euler();
+    for (let i = 0; i < count; i++) {
+      // Густіше біля берега — перші покращення мають прийти швидко
+      const z = 5 + Math.pow(rand(), 1.1) * (WORLD.maxZ - 8);
+      const x = (rand() * 2 - 1) * (WORLD.halfWidth - 7);
+      const kind = pickKind(z, rand);
+      const k = KINDS[kind];
+      const floor = heightAt(x, z);
+      const floats = rand() < k.float;
+      const home = new THREE.Vector3(x, floor + 0.15, z);
+      let drift: TrashItem['drift'] = null;
+      if (floats) {
+        home.y = Math.min(floor + 2.2 + rand() * 2.6, WORLD.surfaceY - 0.6);
+        drift = [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28];
+      }
+      e.set((rand() - 0.5) * 0.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.6);
+      const band = bandOf(z);
+      this.bandTotal[band]++;
+      const quat = new THREE.Quaternion().setFromEuler(e);
+      this.items.push({
+        id: i,
+        kind,
+        index: perKind[kind]++,
+        home,
+        pos: home.clone(),
+        quat,
+        base: quat.clone(),
+        band,
+        value: Math.max(1, Math.round(k.value * (1 + z / 45))),
+        slots: k.slots,
+        state: 'idle',
+        reserved: false,
+        drift,
+      });
+    }
+    const mat = modelMaterial({ caustics: true }, { emissive: 0x2a2a2a });
+    KINDS.forEach((k, i) => {
+      const m = new THREE.InstancedMesh(model(k.model), mat, Math.max(1, perKind[i]));
+      m.count = perKind[i];
+      m.frustumCulled = false; // інстанси рухаються — не довіряємо кешованій сфері
+      this.meshes.push(m);
+      scene.add(m);
+    });
+    for (const it of this.items) this.write(it, 1);
+
+    // Відблиски: допомагають помітити сміття в каламутній воді
+    const pos = (this.glintPos = new Float32Array(count * 3));
+    const phase = new Float32Array(count);
+    this.alive = new Float32Array(count).fill(1);
+    this.items.forEach((it, i) => {
+      pos[i * 3] = it.home.x;
+      pos[i * 3 + 1] = it.home.y + 0.4;
+      pos[i * 3 + 2] = it.home.z;
+      phase[i] = rand() * 30;
+    });
+    this.glintGeo = new THREE.BufferGeometry();
+    this.glintGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.glintGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+    this.glintGeo.setAttribute('aAlive', new THREE.BufferAttribute(this.alive, 1));
+    this.glintMat = new THREE.ShaderMaterial({
+      vertexShader: GLINT_VERT,
+      fragmentShader: GLINT_FRAG,
+      uniforms: { uTime: { value: 0 }, uScale: { value: 400 } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const glints = new THREE.Points(this.glintGeo, this.glintMat);
+    glints.frustumCulled = false;
+    scene.add(glints);
+  }
+
+  /** Розмір відблиску в пікселях на відстані 1 м. */
+  setViewport(heightPx: number, fovDeg: number): void {
+    this.glintMat.uniforms.uScale.value = (0.55 * heightPx) / (2 * Math.tan((fovDeg * Math.PI) / 360));
+  }
+
+  /** Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. */
+  update(dt: number, diver: THREE.Vector3, radius: number, freeSlots: number): TrashItem[] {
+    this.glintMat.uniforms.uTime.value += dt;
+    this.t += dt;
+    this.driftAll();
+    this.animateSuction(dt);
+    const got: TrashItem[] = [];
+    let free = freeSlots - this.reserved;
+    const k = 1 - Math.exp(-dt * 7);
+    const r2 = radius * radius;
+    for (const it of this.items) {
+      if (it.state === 'idle') {
+        if (free < it.slots) continue;
+        const dx = it.pos.x - diver.x;
+        const dz = it.pos.z - diver.z;
+        if (dx * dx + dz * dz < r2 && Math.abs(diver.y - it.pos.y) < 4) {
+          it.state = 'flying';
+          this.reserve(it);
+          this.setGlint(it, false);
+          free -= it.slots;
+        }
+      } else if (it.state === 'flying') {
+        it.pos.lerp(diver, k);
+        const d = it.pos.distanceTo(diver);
+        if (d < 0.45) {
+          this.handToDiver(it);
+          got.push(it);
+        } else {
+          this.write(it, Math.min(1, Math.max(0.3, d / 1.5)));
+        }
+      }
+    }
+    return got;
+  }
+
+  /** Найближчий предмет на дні; `around/aroundR` — додатково обмежує зону пошуку. */
+  nearestIdle(
+    from: THREE.Vector3,
+    maxDist: number,
+    maxSlots: number,
+    around?: THREE.Vector3,
+    aroundR = Infinity,
+    band = -1,
+  ): TrashItem | null {
+    let best: TrashItem | null = null;
+    let bestD = maxDist * maxDist;
+    const a2 = aroundR * aroundR;
+    for (const it of this.items) {
+      if (it.state !== 'idle' || it.slots > maxSlots) continue;
+      if (band >= 0 && it.band !== band) continue;
+      if (around) {
+        const ax = it.pos.x - around.x;
+        const az = it.pos.z - around.z;
+        if (ax * ax + az * az > a2) continue;
+      }
+      const d = it.pos.distanceToSquared(from);
+      if (d < bestD) {
+        bestD = d;
+        best = it;
+      }
+    }
+    return best;
+  }
+
+  /** Здати з анімацією: предмети по спіралі летять у горловину пилососа і зникають. */
+  suck(items: TrashItem[], to: THREE.Vector3, from?: THREE.Vector3): void {
+    items.forEach((it, i) => {
+      const start = (from ?? it.pos).clone();
+      start.x += (Math.random() - 0.5) * 0.6;
+      start.y += (Math.random() - 0.5) * 0.4;
+      start.z += (Math.random() - 0.5) * 0.6;
+      this.deliverOne(it);
+      this.sucking.push({ it, t: -i * 0.07, from: start, to: to.clone() });
+    });
+  }
+
+  private animateSuction(dt: number): void {
+    for (let i = this.sucking.length - 1; i >= 0; i--) {
+      const s = this.sucking[i];
+      s.t += dt * 1.8;
+      if (s.t < 0) continue;
+      const k = Math.min(1, s.t);
+      const p = s.it.pos.lerpVectors(s.from, s.to, k * k);
+      const a = k * 10 + s.it.id;
+      const rad = (1 - k) * 0.35;
+      p.x += Math.cos(a) * rad;
+      p.z += Math.sin(a) * rad;
+      p.y += Math.sin(k * Math.PI) * 0.6;
+      this.write(s.it, 1 - 0.8 * k);
+      if (k >= 1) {
+        this.write(s.it, 0);
+        this.sucking.splice(i, 1);
+      }
+    }
+  }
+
+  /** Водолаз підібрав предмет рукою — летить у мішок. */
+  grab(it: TrashItem): boolean {
+    if (it.state !== 'idle') return false;
+    it.state = 'flying';
+    this.reserve(it);
+    this.setGlint(it, false);
+    return true;
+  }
+
+  /** Плавуче сміття повільно кружляє і перевертається течією. */
+  private driftAll(): void {
+    const t = this.t;
+    let moved = false;
+    for (const it of this.items) {
+      if (!it.drift || it.state !== 'idle') continue;
+      const [ax, az, w, ph] = it.drift;
+      it.pos.set(
+        it.home.x + Math.sin(t * w + ph) * ax,
+        it.home.y + Math.sin(t * 0.6 + ph) * 0.25,
+        it.home.z + Math.sin(t * w * 0.7 + ph * 1.3) * az,
+      );
+      this.te.set(Math.sin(t * 0.4 + ph) * 0.6, t * 0.15 + ph, Math.cos(t * 0.3 + ph) * 0.5);
+      it.quat.copy(it.base).multiply(this.tq.setFromEuler(this.te));
+      this.write(it, 1);
+      const g = this.glintPos;
+      g[it.id * 3] = it.pos.x;
+      g[it.id * 3 + 1] = it.pos.y + 0.4;
+      g[it.id * 3 + 2] = it.pos.z;
+      moved = true;
+    }
+    if (moved) this.glintGeo.attributes.position.needsUpdate = true;
+  }
+
+  claim(it: TrashItem, forDiver: boolean): void {
+    it.state = 'claimed';
+    if (forDiver) this.reserve(it);
+    this.setGlint(it, false);
+  }
+
+  /** Помічник підхопив предмет і несе його. */
+  tow(it: TrashItem, p: THREE.Vector3): void {
+    it.state = 'towed';
+    this.moveTowed(it, p);
+  }
+
+  moveTowed(it: TrashItem, p: THREE.Vector3): void {
+    it.pos.copy(p);
+    this.write(it, 0.85);
+  }
+
+  /** Повернути предмет на дно (втрачений улов, скасоване завдання помічника). */
+  release(it: TrashItem): void {
+    this.unreserve(it);
+    it.state = 'idle';
+    it.pos.copy(it.home);
+    this.write(it, 1);
+    this.setGlint(it, true);
+  }
+
+  /** Скасувати все, що летить у сітку (водолаз знепритомнів). */
+  cancelFlying(): void {
+    for (const it of this.items) if (it.state === 'flying') this.release(it);
+  }
+
+  restore(items: TrashItem[]): void {
+    for (const it of items) this.release(it);
+  }
+
+  handToDiver(it: TrashItem): void {
+    this.unreserve(it);
+    it.state = 'carried';
+    this.write(it, 0);
+  }
+
+  deliver(items: TrashItem[]): void {
+    for (const it of items) this.deliverOne(it);
+  }
+
+  deliverOne(it: TrashItem): void {
+    if (it.state === 'gone') return;
+    this.unreserve(it);
+    it.state = 'gone';
+    this.bandGone[it.band]++;
+    this.write(it, 0);
+    this.setGlint(it, false);
+  }
+
+  /** Відновити збережений прогрес. */
+  markGone(ids: number[]): void {
+    for (const id of ids) {
+      const it = this.items[id];
+      if (it && it.state === 'idle') this.deliverOne(it);
+    }
+  }
+
+  goneIds(): number[] {
+    const out: number[] = [];
+    for (const it of this.items) if (it.state === 'gone') out.push(it.id);
+    return out;
+  }
+
+  /** Чистота кожного поясу 0..1. */
+  cleanliness(): number[] {
+    return this.bandTotal.map((t, i) => (t ? this.bandGone[i] / t : 1));
+  }
+
+  remaining(band: number): number {
+    return this.bandTotal[band] - this.bandGone[band];
+  }
+
+  private reserve(it: TrashItem): void {
+    if (it.reserved) return;
+    it.reserved = true;
+    this.reserved += it.slots;
+  }
+
+  private unreserve(it: TrashItem): void {
+    if (!it.reserved) return;
+    it.reserved = false;
+    this.reserved -= it.slots;
+  }
+
+  private setGlint(it: TrashItem, on: boolean): void {
+    this.alive[it.id] = on ? 1 : 0;
+    this.glintGeo.attributes.aAlive.needsUpdate = true;
+  }
+
+  private write(it: TrashItem, scale: number): void {
+    const d = this.dummy;
+    d.position.copy(it.pos);
+    d.quaternion.copy(it.quat);
+    d.scale.setScalar(scale * 1.6);
+    d.updateMatrix();
+    const m = this.meshes[it.kind];
+    m.setMatrixAt(it.index, d.matrix);
+    m.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function pickKind(z: number, rand: () => number): number {
+  let total = 0;
+  for (const k of KINDS) if (k.minZ <= z) total += k.weight;
+  let r = rand() * total;
+  for (let i = 0; i < KINDS.length; i++) {
+    if (KINDS[i].minZ > z) continue;
+    r -= KINDS[i].weight;
+    if (r <= 0) return i;
+  }
+  return 0;
+}

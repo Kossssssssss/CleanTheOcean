@@ -1,0 +1,343 @@
+import * as THREE from 'three';
+import { WORLD, ANCHORS, clamp } from './config';
+import { model } from './assets';
+import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
+
+// ---------- випадковість і шум ----------
+
+export function mulberry32(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hash(x: number, y: number): number {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+export function valueNoise(x: number, y: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi);
+  const b = hash(xi + 1, yi);
+  const c = hash(xi, yi + 1);
+  const d = hash(xi + 1, yi + 1);
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1;
+}
+
+/** Висота дна. Глибина зростає з відстанню від берега (z). */
+export function heightAt(x: number, z: number): number {
+  let h = z < 0 ? -3.5 - z * 0.5 : -3.5 - z * 0.17;
+  const amp = 0.5 + clamp(z / 40, 0, 1) * 2;
+  h += valueNoise(x * 0.06, z * 0.06) * amp + valueNoise(x * 0.17 + 7, z * 0.17 + 3) * 0.6;
+  const edge = Math.abs(x) - (WORLD.halfWidth - 6);
+  if (edge > 0) h += edge * edge * 0.15;
+  return h;
+}
+
+// ---------- світ ----------
+
+const SAND = new THREE.Color(0xe0cb95);
+const DEEP_SAND = new THREE.Color(0x56717a);
+const ALGAE = new THREE.Color(0x7d8452);
+const DIRTY_TINT = new THREE.Color(0x8f927a);
+const WHITE = new THREE.Color(0xffffff);
+const FOG_DIRTY = new THREE.Color(0x41604a);
+const FOG_CLEAN = new THREE.Color(0x2a8db8);
+const FOG_DEEP = new THREE.Color(0x0a2236);
+/** Точки прив'язки моделей (див. blender/build_models.py). */
+const CRANE_TIP = new THREE.Vector3(-3.2, 2.45, -1.6);
+const STATION_OUTLET = new THREE.Vector3(0.45, 2.0, -0.35);
+const STATION_INTAKE = new THREE.Vector3(-0.45, 1.5, -0.2);
+const STATION_VENT = new THREE.Vector3(-0.2, 2.0, 0.85);
+const STATION_BEACON = new THREE.Vector3(1.0, 2.58, 0.55);
+/** Радіус станції — крізь неї водолаз не пропливає. */
+export const STATION_RADIUS = 1.6;
+
+export interface World {
+  update(dt: number, camera: THREE.Camera, cleanliness: number, depth: number): void;
+  /** Переставити човен на якір із координатою z. Повертає точку над горловиною станції. */
+  setBase(z: number): THREE.Vector3;
+  /** Горловина пилососа: сюди засмоктує сміття. */
+  readonly intake: THREE.Vector3;
+  /** Клапани балонів: звідси йдуть бульбашки під час заправки. */
+  readonly vent: THREE.Vector3;
+}
+
+export function createWorld(scene: THREE.Scene, rand: () => number): World {
+  const fog = scene.fog as THREE.FogExp2;
+  const bg = scene.background as THREE.Color;
+
+  // Світло: без тіней, лише hemisphere + directional (каустики малюються в шейдерах)
+  const hemi = new THREE.HemisphereLight(0xbfefff, 0x23343a, 1.4);
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(10, 30, -10);
+  scene.add(hemi, sun);
+
+  const backdrop = createBackdrop();
+  scene.add(backdrop.mesh);
+
+  // Дно: гладка сітка з кольорами у вершинах (пісок → мул, плями водоростей)
+  const zMin = WORLD.minZ - 15;
+  const zMax = WORLD.maxZ + 15;
+  const plane = new THREE.PlaneGeometry(WORLD.halfWidth * 2 + 24, zMax - zMin, 80, 160);
+  plane.rotateX(-Math.PI / 2);
+  plane.translate(0, 0, (zMin + zMax) / 2);
+  const pos = plane.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const col = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const y = heightAt(x, z);
+    pos.setY(i, y);
+    col.copy(SAND).lerp(DEEP_SAND, clamp(-y / 34, 0, 1));
+    const algae = clamp(valueNoise(x * 0.09 + 31, z * 0.09) * 1.6 - 0.4, 0, 0.55);
+    col.lerp(ALGAE, algae * 0.6);
+    const n = valueNoise(x * 0.7, z * 0.7) * 0.05 + valueNoise(x * 2.3, z * 2.3) * 0.03;
+    col.offsetHSL(0, 0, n);
+    col.toArray(colors, i * 3);
+  }
+  plane.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  plane.computeVertexNormals();
+  const terrainMat = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { caustics: true });
+  scene.add(new THREE.Mesh(plane, terrainMat));
+
+  // Каміння — два варіанти з Blender
+  const rockMat = modelMaterial();
+  const d = new THREE.Object3D();
+  for (const name of ['rock_a', 'rock_b']) {
+    const count = 45;
+    const rocks = new THREE.InstancedMesh(model(name), rockMat, count);
+    for (let i = 0; i < count; i++) {
+      const x = (rand() * 2 - 1) * (WORLD.halfWidth - 2);
+      let z = WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ);
+      for (const a of ANCHORS) if (Math.hypot(x, z - a.z) < WORLD.baseRadius + 3) z += 10; // не загороджувати якорі
+      const s = 0.4 + rand() * rand() * 2.4;
+      d.position.set(x, heightAt(x, z) + s * 0.1, z);
+      d.rotation.set((rand() - 0.5) * 0.4, rand() * 6.28, (rand() - 0.5) * 0.4);
+      d.scale.set(s * (0.8 + rand() * 0.6), s * (0.6 + rand() * 0.5), s * (0.8 + rand() * 0.6));
+      d.updateMatrix();
+      rocks.setMatrixAt(i, d.matrix);
+    }
+    scene.add(rocks);
+  }
+
+  // Поверхня води (видно знизу)
+  const surface = createSurface();
+  surface.mesh.position.z = WORLD.maxZ / 2;
+  scene.add(surface.mesh);
+
+  // Човен-база з краном; з крана до станції на дні тягнеться гофрований шланг пилососа
+  const boat = new THREE.Mesh(model('boat'), modelMaterial({}));
+  const station = new THREE.Mesh(model('station'), modelMaterial());
+  const hose = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    patchMaterial(new THREE.MeshLambertMaterial({ color: 0x2b343a }), { caustics: true }),
+  );
+  const baseRing = new THREE.Mesh(
+    new THREE.RingGeometry(WORLD.baseRadius - 0.2, WORLD.baseRadius, 64).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  // Маяк станції: світить на дно і видно здалеку в каламуті
+  const lamp = new THREE.PointLight(0xffd38a, 25, 18, 2);
+  const glowMat = new THREE.SpriteMaterial({
+    map: glowTexture(),
+    color: 0xffb020,
+    fog: false,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const glow = new THREE.Sprite(glowMat);
+  glow.scale.setScalar(2.2);
+  scene.add(boat, station, hose, baseRing, lamp, glow);
+  const basePoint = new THREE.Vector3();
+  const intake = new THREE.Vector3();
+  const vent = new THREE.Vector3();
+
+  function setBase(z: number): THREE.Vector3 {
+    const floorY = heightAt(0, z);
+    boat.position.set(-CRANE_TIP.x, 0.05, z - CRANE_TIP.z);
+    station.position.set(0, floorY - 0.05, z);
+    baseRing.position.set(0, floorY + 0.15, z);
+    intake.copy(STATION_INTAKE).add(station.position);
+    vent.copy(STATION_VENT).add(station.position);
+    glow.position.copy(STATION_BEACON).add(station.position);
+    lamp.position.copy(glow.position).y += 0.6;
+    const top = new THREE.Vector3(0, CRANE_TIP.y + 0.05, z);
+    const out = STATION_OUTLET.clone().add(station.position);
+    const mid = top.clone().lerp(out, 0.5).add(new THREE.Vector3(0.9, 0, 0.7));
+    const curve = new THREE.CatmullRomCurve3([top, top.clone().setY(top.y - 1.5), mid, out.clone().setY(out.y + 1.2), out]);
+    hose.geometry.dispose();
+    hose.geometry = corrugatedTube(curve);
+    return basePoint.copy(intake).setY(intake.y + 0.7);
+  }
+
+  // Промені світла з поверхні, кожен мерехтить окремо
+  const shaftTex = makeShaftTexture();
+  const shaftGeo = new THREE.PlaneGeometry(3, 34).translate(0, -17, 0);
+  const shafts: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; ph: number; base: number }[] = [];
+  for (let i = 0; i < 18; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: shaftTex,
+      color: 0xbfeeff,
+      transparent: true,
+      opacity: 0.1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const m = new THREE.Mesh(shaftGeo, mat);
+    m.position.set((rand() * 2 - 1) * 30, 0, WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ));
+    m.rotation.z = (rand() - 0.5) * 0.35;
+    m.scale.x = 0.5 + rand() * 1.4;
+    shafts.push({ mesh: m, mat, ph: rand() * 6.28, base: 0.6 + rand() * 0.6 });
+    scene.add(m);
+  }
+
+  // «Морський сніг» — частинки навколо камери
+  const SNOW = 600;
+  const R = 16;
+  const snowPos = new Float32Array(SNOW * 3);
+  for (let i = 0; i < SNOW * 3; i++) snowPos[i] = (rand() * 2 - 1) * R;
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  const snowMat = new THREE.PointsMaterial({
+    color: 0xcfe8e0,
+    size: 0.07,
+    transparent: true,
+    opacity: 0.7,
+    depthWrite: false,
+  });
+  const snow = new THREE.Points(snowGeo, snowMat);
+  snow.frustumCulled = false;
+  scene.add(snow);
+
+  const fogTarget = new THREE.Color();
+  const fogOut = new THREE.Color();
+  const SKY = new THREE.Color(0xd8f6ff);
+  let t = 0;
+
+  return {
+    setBase,
+    intake,
+    vent,
+    update(dt, camera, c, depth) {
+      t += dt;
+      const k = 1 - Math.exp(-dt * 2);
+
+      // Атмосфера: брудно-зелена → прозоро-бірюзова; глибше — темніше
+      fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85));
+      fog.color.lerp(fogTarget, k);
+      bg.copy(fog.color);
+      const densTarget = 0.05 + (0.018 - 0.05) * c + depth * 0.0005;
+      fog.density += (densTarget - fog.density) * k;
+      fogOut.copy(fog.color).convertLinearToSRGB();
+      backdrop.color.copy(fogOut);
+      backdrop.mesh.position.copy(camera.position);
+      surface.deep.copy(fogOut).multiplyScalar(1.35);
+      surface.sky.copy(SKY).lerp(fogOut, 0.35 * (1 - c));
+
+      terrainMat.color.copy(DIRTY_TINT).lerp(WHITE, c);
+      sun.intensity = 0.8 + 0.8 * c;
+      WATER.caustic.value = 0.25 + 0.85 * c;
+
+      const shaftK = (0.04 + 0.2 * c) * clamp(1 - depth / 36, 0.2, 1);
+      for (const s of shafts) {
+        s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
+        s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));
+      }
+      baseRing.rotation.y = t * 0.3;
+
+      // Човен погойдується на хвилях
+      boat.position.y = 0.05 + Math.sin(t * 0.9) * 0.06;
+      boat.rotation.z = Math.sin(t * 0.7) * 0.025;
+      boat.rotation.x = Math.sin(t * 0.55 + 1) * 0.015;
+      glowMat.opacity = 0.65 + 0.35 * Math.sin(t * 3);
+      lamp.intensity = 22 + 6 * Math.sin(t * 3);
+
+      // Сніг: повільно падає і «загортається» навколо камери
+      const cp = camera.position;
+      for (let i = 0; i < SNOW; i++) {
+        const ix = i * 3;
+        snowPos[ix + 1] -= dt * 0.25;
+        snowPos[ix] += Math.sin(t * 0.5 + i) * dt * 0.05;
+        for (let a = 0; a < 3; a++) {
+          const rel = snowPos[ix + a] - (a === 0 ? cp.x : a === 1 ? cp.y : cp.z);
+          if (rel > R) snowPos[ix + a] -= 2 * R;
+          else if (rel < -R) snowPos[ix + a] += 2 * R;
+        }
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+      snowMat.opacity = 0.75 - 0.45 * c;
+    },
+  };
+}
+
+/** Гофрований шланг: трубка, у якої кожне друге кільце ширше. */
+function corrugatedTube(curve: THREE.Curve<THREE.Vector3>): THREE.BufferGeometry {
+  const segs = 160;
+  const radial = 10;
+  const g = new THREE.TubeGeometry(curve, segs, 0.17, radial, false);
+  const p = g.attributes.position;
+  const c = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  for (let i = 0; i <= segs; i++) {
+    curve.getPointAt(i / segs, c);
+    const k = i % 2 ? 1.18 : 0.95;
+    for (let j = 0; j <= radial; j++) {
+      const idx = i * (radial + 1) + j;
+      v.fromBufferAttribute(p, idx).sub(c).multiplyScalar(k).add(c);
+      p.setXYZ(idx, v.x, v.y, v.z);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function glowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)');
+  r.addColorStop(0.25, 'rgba(255,255,255,0.6)');
+  r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeShaftTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 256;
+  const g = c.getContext('2d')!;
+  const v = g.createLinearGradient(0, 0, 0, 256);
+  v.addColorStop(0, 'rgba(255,255,255,1)');
+  v.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = v;
+  g.fillRect(0, 0, 64, 256);
+  g.globalCompositeOperation = 'destination-in';
+  const h = g.createLinearGradient(0, 0, 64, 0);
+  h.addColorStop(0, 'rgba(0,0,0,0)');
+  h.addColorStop(0.5, 'rgba(0,0,0,1)');
+  h.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = h;
+  g.fillRect(0, 0, 64, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
