@@ -54,6 +54,8 @@ document.title = L.title;
 
 /** Debug-оверлей з таймером по зонах: завжди в dev, у збірці — з параметром ?debug. */
 const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
+/** Для тестів на телефоні: з ?debug усі моря на карті відкриті одразу. */
+const OPEN_ALL_SEAS = new URLSearchParams(location.search).has('debug');
 
 void platform
   .init()
@@ -183,7 +185,7 @@ function start(): void {
   /** Регіон відкритий: умова виконана або гравець там уже був. */
   function regionOpen(id: RegionId): boolean {
     const u = REGIONS[id].unlock;
-    return !u || !!S.regions[id] || regionClean(u.region) >= u.clean;
+    return OPEN_ALL_SEAS || !u || !!S.regions[id] || regionClean(u.region) >= u.clean;
   }
   /** Де шукати сітку з твариною: спершу в цьому морі, потім в інших. null — усіх уже врятовано. */
   function netWhere(a: Animal): string | null {

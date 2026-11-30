@@ -195,7 +195,8 @@ D:\Blender\blender.exe -b --factory-startup --python blender/build_models.py
 npm run models:pack
 ```
 
-Залити збірку на Cloudflare (https://clean-the-ocean.kosmo-shrooms.workers.dev, таймер по зонах — з `?debug`):
+Залити збірку на Cloudflare (https://clean-the-ocean.kosmo-shrooms.workers.dev; з `?debug` — таймер по зонах
+і всі моря на «Карті» відкриті одразу):
 
 ```powershell
 npx wrangler deploy --assets dist --name clean-the-ocean --compatibility-date 2026-11-27
