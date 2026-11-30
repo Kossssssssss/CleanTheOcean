@@ -35,15 +35,21 @@ export interface UpgradeDef {
   id: UpgradeId;
   baseCost: number;
   growth: number;
-  maxLevel: number;
+  /** Найвищий рівень залежно від найдальшого відкритого регіону (індекс у REGION_IDS). */
+  maxLevel: number[];
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: 8 },
-  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: 8 },
-  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: 6 },
-  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: 6 },
+  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10] },
+  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10] },
+  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8] },
+  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8] },
 ];
+
+/** Найвищий доступний рівень спорядження; `tier` — індекс найдальшого регіону, де вже був гравець. */
+export function gearCap(def: UpgradeDef, tier: number): number {
+  return def.maxLevel[clamp(tier, 0, def.maxLevel.length - 1)];
+}
 
 export function upgradeCost(def: UpgradeDef, level: number): number {
   return Math.round(def.baseCost * Math.pow(def.growth, level));
@@ -89,7 +95,6 @@ export interface AnchorDef {
   needClean: number;
 }
 
-
 // ---------- сітки-примари з тваринами ----------
 
 export type Animal = 'turtle' | 'dolphin';
@@ -100,10 +105,10 @@ export interface NetDef {
   animal: Animal;
 }
 
-
-export const NET_BONUS = 30;
-export const milestoneBonus = (band: number, quarter: number) => (band + 1) * 8 * quarter;
-export const speciesBonus = (band: number) => 10 + 15 * band;
+// Нагороди множаться на REGION.valueMul: у далеких морях усе дорожче
+export const netBonus = () => Math.round(30 * REGION.valueMul);
+export const milestoneBonus = (band: number, quarter: number) => Math.round((band + 1) * 8 * quarter * REGION.valueMul);
+export const speciesBonus = (band: number) => Math.round((10 + 15 * band) * REGION.valueMul);
 
 // ---------- види, що повертаються ----------
 
@@ -159,11 +164,29 @@ const BAY_SPECIES: SpeciesDef[] = [
   { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
 ];
 
+const REEF_SPECIES: SpeciesDef[] = [
+  { id: 'clown', band: 0, at: 0.15, color: 0xff7a1a, look: { model: 'fish_clown', behavior: 'wander', count: 16, groups: 8, scale: 0.55, height: 1.1 } },
+  { id: 'crab', band: 0, at: 0.55, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 10, groups: 10, scale: 0.42, height: 0 } },
+  { id: 'tang', band: 1, at: 0.15, color: 0x2563eb, look: { model: 'fish_tang', behavior: 'school', count: 28, groups: 3, scale: 0.7, height: 2.2 } },
+  { id: 'parrot', band: 1, at: 0.45, color: 0x34d399, look: { model: 'fish_parrot', behavior: 'wander', count: 12, groups: 6, scale: 0.9, height: 1.4 } },
+  { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 5, groups: 5, scale: 1.3, height: 1.2 } },
+  { id: 'tuna', band: 2, at: 0.6, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 18, groups: 2, scale: 1.25, height: 3.5 } },
+  { id: 'lantern', band: 3, at: 0.25, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 30, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+];
+
 // ---------- регіони ----------
 // Кожне море — окрема мапа зі своїм рельєфом (world.ts), сміттям, якорями, сітками й видами.
 // Монети, спорядження й знайдені види — спільні; решта прогресу зберігається окремо для кожного регіону.
 
-export type RegionId = 'bay';
+export type RegionId = 'bay' | 'reef';
+
+/** Яке сміття трапляється в регіоні: модель (див. trash.ts), частота, з якої відстані від берега. */
+export interface TrashSpawn {
+  model: string;
+  weight: number;
+  minZ: number;
+}
 
 export interface RegionDef {
   id: RegionId;
@@ -172,6 +195,11 @@ export interface RegionDef {
   halfWidth: number;
   maxZ: number;
   trashCount: number;
+  trash: TrashSpawn[];
+  /** Множник цін сміття й нагород. */
+  valueMul: number;
+  /** Скільки скупчень коралів, ламінарії й морської трави. */
+  flora: { corals: number; kelp: number; seagrass: number };
   /** Скільки медуз у кожному поясі: у брудній воді вони розмножуються. */
   jellies: number[];
   anchors: AnchorDef[];
@@ -188,6 +216,16 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     halfWidth: 38,
     maxZ: 180,
     trashCount: 260,
+    trash: [
+      { model: 'trash_bottle', weight: 4, minZ: 0 },
+      { model: 'trash_can', weight: 4, minZ: 0 },
+      { model: 'trash_bag', weight: 3, minZ: 12 },
+      { model: 'trash_rings', weight: 2.5, minZ: 0 },
+      { model: 'trash_tire', weight: 2, minZ: 36 },
+      { model: 'trash_barrel', weight: 1.5, minZ: 80 },
+    ],
+    valueMul: 1,
+    flora: { corals: 42, kelp: 70, seagrass: 260 },
     jellies: [0, 4, 6, 6],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
@@ -203,6 +241,38 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     ],
     species: BAY_SPECIES,
     unlock: null,
+  },
+  // Тропічний риф: лагуна → кораловий сад → рифова стіна → синя прірва
+  reef: {
+    id: 'reef',
+    seed: 7331,
+    halfWidth: 38,
+    maxZ: 180,
+    trashCount: 280,
+    trash: [
+      { model: 'trash_bottle', weight: 4, minZ: 0 },
+      { model: 'trash_can', weight: 3, minZ: 0 },
+      { model: 'trash_bag', weight: 3, minZ: 0 },
+      { model: 'trash_rings', weight: 2.5, minZ: 0 },
+      { model: 'trash_tire', weight: 1.5, minZ: 40 },
+      { model: 'trash_barrel', weight: 1, minZ: 95 },
+    ],
+    valueMul: 2,
+    flora: { corals: 110, kelp: 0, seagrass: 160 },
+    jellies: [2, 4, 6, 8],
+    anchors: [
+      { z: 0, cost: 0, needBand: -1, needClean: 0 },
+      { z: 45, cost: 120, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 300, needBand: 1, needClean: 0.5 },
+      { z: 136, cost: 550, needBand: 2, needClean: 0.5 },
+    ],
+    nets: [
+      { x: -9, z: 70, animal: 'turtle' },
+      { x: 11, z: 118, animal: 'turtle' },
+      { x: -7, z: 160, animal: 'turtle' },
+    ],
+    species: REEF_SPECIES,
+    unlock: { region: 'bay', clean: 0.8 },
   },
 };
 

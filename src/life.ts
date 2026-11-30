@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD, BAND_LEN, SPECIES, bandOf, clamp, type SpeciesDef, type SpeciesId } from './config';
+import { WORLD, BAND_LEN, REGION, SPECIES, bandOf, clamp, type SpeciesDef, type SpeciesId } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial, type PatchOpts } from './water';
@@ -104,7 +104,7 @@ export class Life {
     const geos = [model('coral_branch'), model('coral_brain'), model('coral_fan')];
     const perMesh = geos.map(() => 0);
     const e = new THREE.Euler();
-    for (let c = 0; c < 42; c++) {
+    for (let c = 0; c < REGION.flora.corals; c++) {
       const cx = (rand() * 2 - 1) * (WORLD.halfWidth - 10);
       const cz = 4 + rand() * (WORLD.maxZ - 10);
       this.clusters.push({ x: cx, z: cz, band: bandOf(cz) });
@@ -222,10 +222,11 @@ export class Life {
     const d = this.d;
     d.rotation.set(0, 0, 0);
     const kinds = [
-      { name: 'kelp', count: 70, sway: { swim: 'sway', amp: 0.08, freq: 0.9, len: 1 }, zMin: BAND_LEN * 0.8, zMax: WORLD.maxZ, cluster: 5 },
-      { name: 'seagrass', count: 260, sway: { swim: 'sway', amp: 0.12, freq: 1.4, len: 0.6 }, zMin: 3, zMax: BAND_LEN * 1.4, cluster: 12 },
+      { name: 'kelp', count: REGION.flora.kelp, sway: { swim: 'sway', amp: 0.08, freq: 0.9, len: 1 }, zMin: BAND_LEN * 0.8, zMax: WORLD.maxZ, cluster: 5 },
+      { name: 'seagrass', count: REGION.flora.seagrass, sway: { swim: 'sway', amp: 0.12, freq: 1.4, len: 0.6 }, zMin: 3, zMax: BAND_LEN * 1.4, cluster: 12 },
     ] as const;
     for (const k of kinds) {
+      if (!k.count) continue;
       const mat = modelMaterial({ caustics: true, ...k.sway }, { side: THREE.DoubleSide });
       const mesh = new THREE.InstancedMesh(model(k.name), mat, k.count);
       mesh.frustumCulled = false;

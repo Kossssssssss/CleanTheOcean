@@ -41,7 +41,23 @@ const TERRAIN: Record<RegionId, (x: number, z: number) => number> = {
     h += valueNoise(x * 0.06, z * 0.06) * amp + valueNoise(x * 0.17 + 7, z * 0.17 + 3) * 0.6;
     return h;
   },
+  // Мілка лагуна → кораловий сад → крута рифова стіна → синя прірва
+  reef(x, z) {
+    let h = z < 0 ? -3 - z * 0.45 : -3 - Math.min(z, 45) * 0.035;
+    h -= clamp(z - 45, 0, 47) * 0.085;
+    h -= smoothstep(92, 114, z) * 14;
+    h -= Math.max(0, z - 114) * 0.16;
+    // Коралові горби (бомі) у лагуні й саду, дрібні брижі піску
+    const bump = Math.max(0, valueNoise(x * 0.09 + 13, z * 0.09 - 5));
+    h += bump * (z < 45 ? 1 : z < 100 ? 1.8 : 0.7) + valueNoise(x * 0.2 + 3, z * 0.2 + 9) * 0.35;
+    return h;
+  },
 };
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 
 /** Висота дна в поточному регіоні; біля бічних меж дно круто здіймається. */
 export function heightAt(x: number, z: number): number {
@@ -147,6 +163,16 @@ const PALETTES: Record<RegionId, Palette> = {
     fogClean: 0x2a8db8,
     fogDeep: 0x0a2236,
     deepAt: 34,
+  },
+  reef: {
+    sand: 0xf4e7c8,
+    deepSand: 0x2d6a86,
+    algae: 0xb9b07a,
+    dirtyTint: 0x9a9a86,
+    fogDirty: 0x4d6b5c,
+    fogClean: 0x19b4d8,
+    fogDeep: 0x05284a,
+    deepAt: 32,
   },
 };
 

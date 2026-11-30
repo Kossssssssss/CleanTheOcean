@@ -1,27 +1,27 @@
 import * as THREE from 'three';
-import { WORLD, BAND_COUNT, REGION, bandOf } from './config';
+import { WORLD, BAND_COUNT, REGION, bandOf, type TrashSpawn } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
 
-interface TrashKind {
+interface TrashStats {
   slots: number;
   value: number;
-  model: string;
-  minZ: number;
-  weight: number;
   /** Імовірність, що предмет дрейфує в товщі води, а не лежить на дні. */
   float: number;
 }
 
-const KINDS: TrashKind[] = [
-  { slots: 1, value: 1, model: 'trash_bottle', minZ: 0, weight: 4, float: 0.35 },
-  { slots: 1, value: 1, model: 'trash_can', minZ: 0, weight: 4, float: 0.1 },
-  { slots: 1, value: 2, model: 'trash_bag', minZ: 12, weight: 3, float: 0.7 },
-  { slots: 1, value: 2, model: 'trash_rings', minZ: 0, weight: 2.5, float: 0.8 },
-  { slots: 2, value: 4, model: 'trash_tire', minZ: 36, weight: 2, float: 0 },
-  { slots: 3, value: 7, model: 'trash_barrel', minZ: 80, weight: 1.5, float: 0 },
-];
+/** Властивості кожного типу сміття; де і як часто він трапляється — у REGION.trash. */
+const STATS: Record<string, TrashStats> = {
+  trash_bottle: { slots: 1, value: 1, float: 0.35 },
+  trash_can: { slots: 1, value: 1, float: 0.1 },
+  trash_bag: { slots: 1, value: 2, float: 0.7 },
+  trash_rings: { slots: 1, value: 2, float: 0.8 },
+  trash_tire: { slots: 2, value: 4, float: 0 },
+  trash_barrel: { slots: 3, value: 7, float: 0 },
+};
+
+type TrashKind = TrashSpawn & TrashStats;
 
 /**
  * idle — лежить на дні; flying — летить у сітку водолаза; claimed — за ним пливе помічник;
@@ -93,15 +93,17 @@ export class TrashField {
   private readonly glintGeo: THREE.BufferGeometry;
   private readonly glintMat: THREE.ShaderMaterial;
 
+  private readonly kinds: TrashKind[] = REGION.trash.map((t) => ({ ...t, ...STATS[t.model] }));
+
   constructor(scene: THREE.Scene, rand: () => number, count = REGION.trashCount) {
-    const perKind = KINDS.map(() => 0);
+    const perKind = this.kinds.map(() => 0);
     const e = new THREE.Euler();
     for (let i = 0; i < count; i++) {
       // Густіше біля берега — перші покращення мають прийти швидко
       const z = 5 + Math.pow(rand(), 1.1) * (WORLD.maxZ - 8);
       const x = (rand() * 2 - 1) * (WORLD.halfWidth - 7);
-      const kind = pickKind(z, rand);
-      const k = KINDS[kind];
+      const kind = pickKind(this.kinds, z, rand);
+      const k = this.kinds[kind];
       const floor = heightAt(x, z);
       const floats = rand() < k.float;
       const home = new THREE.Vector3(x, floor + 0.15, z);
@@ -123,7 +125,7 @@ export class TrashField {
         quat,
         base: quat.clone(),
         band,
-        value: Math.max(1, Math.round(k.value * (1 + z / 45))),
+        value: Math.max(1, Math.round(k.value * (1 + z / 45) * REGION.valueMul)),
         slots: k.slots,
         state: 'idle',
         reserved: false,
@@ -131,7 +133,7 @@ export class TrashField {
       });
     }
     const mat = modelMaterial({ caustics: true }, { emissive: 0x2a2a2a });
-    KINDS.forEach((k, i) => {
+    this.kinds.forEach((k, i) => {
       const m = new THREE.InstancedMesh(model(k.model), mat, Math.max(1, perKind[i]));
       m.count = perKind[i];
       m.frustumCulled = false; // інстанси рухаються — не довіряємо кешованій сфері
@@ -407,13 +409,13 @@ export class TrashField {
   }
 }
 
-function pickKind(z: number, rand: () => number): number {
+function pickKind(kinds: TrashKind[], z: number, rand: () => number): number {
   let total = 0;
-  for (const k of KINDS) if (k.minZ <= z) total += k.weight;
+  for (const k of kinds) if (k.minZ <= z) total += k.weight;
   let r = rand() * total;
-  for (let i = 0; i < KINDS.length; i++) {
-    if (KINDS[i].minZ > z) continue;
-    r -= KINDS[i].weight;
+  for (let i = 0; i < kinds.length; i++) {
+    if (kinds[i].minZ > z) continue;
+    r -= kinds[i].weight;
     if (r <= 0) return i;
   }
   return 0;

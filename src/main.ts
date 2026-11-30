@@ -7,7 +7,8 @@ import {
   NETS,
   SPECIES,
   CLEANERS,
-  NET_BONUS,
+  netBonus,
+  BAND_COUNT,
   bandOf,
   cleanlinessAt,
   cleanerCost,
@@ -22,7 +23,12 @@ import {
   type SpeciesDef,
   type SpeciesId,
   REGION,
+  REGIONS,
+  REGION_IDS,
+  gearCap,
   useRegion,
+  type Animal,
+  type RegionId,
   type UpgradeId,
 } from './config';
 import { L, fmt, lang } from './i18n';
@@ -109,9 +115,14 @@ function start(): void {
 
   // ---------- стан ----------
   const fresh = S.time === 0 && S.delivered === 0;
-  const species = new Set<SpeciesId>(S.species);
+  const species = new Set<SpeciesId>(RS.species);
   /** Скільки видів поточного регіону вже знайдено. */
   const foundHere = () => SPECIES.filter((sp) => species.has(sp.id)).length;
+  /** Вид знайдено хоч у якомусь регіоні (риби-прибиральники повертаються в Бухті). */
+  const foundAnywhere = (id: SpeciesId) => species.has(id) || Object.values(S.regions).some((r) => r?.species.includes(id));
+  /** Індекс найдальшого регіону, де вже був гравець: від нього залежать найвищі рівні спорядження. */
+  const gearTier = () => Math.max(...REGION_IDS.map((id, i) => (S.regions[id] ? i : 0)));
+  const firstVisit = RS.zoneTime.every((t) => t === 0) && S.time > 0;
   let stats = statsFor(S.levels);
   let oxygen = stats.oxygen;
   const cargo: TrashItem[] = [];
@@ -133,15 +144,19 @@ function start(): void {
 
   trash.markGone(RS.gone);
   bands = trash.cleanliness();
-  RS.rescued.forEach((r, i) => {
-    if (!r) return;
-    nets.setRescued(i);
-    const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
-    if (NETS[i].animal === 'turtle') helpers.addTurtle(p);
-    else helpers.addDolphin(p);
-  });
+  RS.rescued.forEach((r, i) => r && nets.setRescued(i));
+  // Врятовані тварини з усіх морів пливуть разом із човном
+  for (const id of REGION_IDS) {
+    S.regions[id]?.rescued.forEach((r, i) => {
+      if (!r) return;
+      const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
+      if (REGIONS[id].nets[i].animal === 'turtle') helpers.addTurtle(p);
+      else helpers.addDolphin(p);
+    });
+  }
   diver.place(0, ANCHORS[RS.anchor].z + 2.5);
   helpers.setCleaners(S.cleaners, diver.pos);
+  if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id] }), 4.5, 'good');
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
@@ -153,10 +168,47 @@ function start(): void {
   function save(): void {
     if (resetting) return;
     RS.gone = trash.goneIds();
-    S.species = [...species];
+    RS.species = [...species];
     writeSave(S);
     dirty = false;
     sinceSave = 0;
+  }
+
+  // ---------- регіони ----------
+  /** Середня чистота регіону: поточного — наживо, інших — із збереження. */
+  function regionClean(id: RegionId): number {
+    if (id === REGION.id) return bands.reduce((a, b) => a + b, 0) / bands.length;
+    return S.regions[id]?.clean ?? 0;
+  }
+  /** Регіон відкритий: умова виконана або гравець там уже був. */
+  function regionOpen(id: RegionId): boolean {
+    const u = REGIONS[id].unlock;
+    return !u || !!S.regions[id] || regionClean(u.region) >= u.clean;
+  }
+  /** Де шукати сітку з твариною: спершу в цьому морі, потім в інших. null — усіх уже врятовано. */
+  function netWhere(a: Animal): string | null {
+    for (const id of [REGION.id, ...REGION_IDS.filter((r) => r !== REGION.id)]) {
+      const r = REGIONS[id];
+      const i = r.nets.findIndex((n, k) => n.animal === a && !S.regions[id]?.rescued[k]);
+      if (i < 0) continue;
+      const zone = L.zones[id][Math.min(BAND_COUNT - 1, Math.floor(r.nets[i].z / (r.maxZ / BAND_COUNT)))];
+      return id === REGION.id ? zone : `${L.regions[id]}: ${zone}`;
+    }
+    return null;
+  }
+  /** Перепливти в інше море: зберегти прогрес і перезапустити гру в новому регіоні. */
+  function travel(id: RegionId): void {
+    if (id === REGION.id || !regionOpen(id) || modal) return audio.play('deny');
+    deliverCargo();
+    S.region = id;
+    regionSave(S, id);
+    save();
+    resetting = true; // далі нічого не пишемо — регіон уже інший
+    modal = 'win'; // ставимо гру на паузу до перезавантаження
+    hud.showShop(false);
+    hud.setFade(1);
+    audio.play('buy');
+    void platform.midgame().finally(() => location.reload());
   }
 
   // ---------- магазин ----------
@@ -164,7 +216,8 @@ function start(): void {
     if (tab === 'gear') {
       return UPGRADES.map((u): Card => {
         const lvl = S.levels[u.id];
-        const max = lvl >= u.maxLevel;
+        const cap = Math.max(lvl, gearCap(u, gearTier()));
+        const max = lvl >= cap;
         const cost = upgradeCost(u, lvl);
         const [name, desc] = L.upgrades[u.id];
         return {
@@ -173,16 +226,16 @@ function start(): void {
           desc: u.id === 'magnet' && lvl === 0 ? L.autoNetDesc : desc,
           price: max ? L.max : `💰 ${cost}`,
           state: max ? 'done' : S.coins >= cost ? 'buy' : 'off',
-          pips: [lvl, u.maxLevel],
+          pips: [lvl, cap],
         };
       });
     }
     if (tab === 'helpers') {
-      const turtles = NETS.filter((n) => n.animal === 'turtle').length;
-      const cleanerOk = species.has('cleaner');
+      const turtles = REGION_IDS.reduce((n, id) => n + REGIONS[id].nets.filter((t) => t.animal === 'turtle').length, 0);
+      const cleanerOk = foundAnywhere('cleaner');
       const cCost = cleanerCost(S.cleaners);
       const cMax = S.cleaners >= CLEANERS.max;
-      const netZone = (a: 'turtle' | 'dolphin') => zoneName(bandOf(NETS.find((n) => n.animal === a && !RS.rescued[NETS.indexOf(n)])?.z ?? NETS.find((n) => n.animal === a)!.z));
+      const netZone = (a: Animal) => netWhere(a) ?? '';
       return [
         {
           act: 'cleaner',
@@ -195,7 +248,7 @@ function start(): void {
           act: 'turtle',
           title: `🐢 ${helpers.turtleCount}/${turtles}`,
           desc: L.turtleDesc,
-          price: helpers.turtleCount >= turtles ? L.max : fmt(L.netLocked, { zone: netZone('turtle') }),
+          price: helpers.turtleCount >= turtles || !netWhere('turtle') ? L.max : fmt(L.netLocked, { zone: netZone('turtle') }),
           state: helpers.turtleCount > 0 ? 'done' : 'locked',
         },
         {
@@ -206,6 +259,17 @@ function start(): void {
           state: helpers.hasDolphin ? 'done' : 'locked',
         },
       ];
+    }
+    if (tab === 'map') {
+      return REGION_IDS.map((id): Card => {
+        const title = `🗺 ${L.regions[id]}`;
+        const desc = S.regions[id] ? fmt(L.regionClean, { pct: Math.round(regionClean(id) * 100) }) : L.regionNew;
+        if (id === REGION.id) return { act: `region:${id}`, title, desc, price: L.anchorHere, state: 'done' };
+        if (regionOpen(id)) return { act: `region:${id}`, title, desc, price: L.anchorGo, state: 'buy' };
+        const u = REGIONS[id].unlock!;
+        const need = fmt(L.anchorNeed, { zone: L.regions[u.region], pct: Math.round(u.clean * 100) });
+        return { act: `region:${id}`, title, desc, price: need, state: 'locked' };
+      });
     }
     return ANCHORS.map((a, i): Card => {
       const title = `⚓ ${zoneName(bandOf(a.z))}`;
@@ -224,7 +288,7 @@ function start(): void {
   function buyUpgrade(id: UpgradeId): void {
     const def = UPGRADES.find((u) => u.id === id)!;
     const cost = upgradeCost(def, S.levels[id]);
-    if (S.levels[id] >= def.maxLevel || S.coins < cost) return audio.play('deny');
+    if (S.levels[id] >= gearCap(def, gearTier()) || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
     S.levels[id]++;
     stats = statsFor(S.levels);
@@ -235,7 +299,7 @@ function start(): void {
 
   function buyCleaner(): void {
     const cost = cleanerCost(S.cleaners);
-    if (!species.has('cleaner') || S.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
+    if (!foundAnywhere('cleaner') || S.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
     S.cleaners++;
     helpers.setCleaners(S.cleaners, diver.pos);
@@ -304,6 +368,7 @@ function start(): void {
     if (act.startsWith('buy:')) buyUpgrade(act.slice(4) as UpgradeId);
     else if (act === 'cleaner') buyCleaner();
     else if (act.startsWith('anchor:')) anchorAction(Number(act.slice(7)));
+    else if (act.startsWith('region:')) travel(act.slice(7) as RegionId);
     else if (act === 'log') {
       if (modal === 'log') closeModal();
       else if (!modal) openLog();
@@ -439,6 +504,19 @@ function start(): void {
       }
     });
     for (const sp of SPECIES) if (sp.at !== null && bands[sp.band] >= sp.at) discover(sp);
+    const clean = regionClean(REGION.id);
+    if (Math.abs(clean - RS.clean) > 1e-4) {
+      RS.clean = clean;
+      markDirty();
+    }
+    // Відкрилось нове море
+    for (const id of REGION_IDS) {
+      if (S.regions[id] || S.mapNotified.includes(id) || !regionOpen(id)) continue;
+      S.mapNotified.push(id);
+      hud.toast(fmt(L.regionOpened, { region: L.regions[id] }), 5, 'good');
+      audio.play('discover');
+      markDirty();
+    }
     const next = RS.anchorsOwned + 1;
     if (next < ANCHORS.length && next > RS.anchorNotified && bands[ANCHORS[next].needBand] >= ANCHORS[next].needClean) {
       RS.anchorNotified = next;
@@ -453,7 +531,7 @@ function start(): void {
       const m = Math.floor(S.time / 60);
       const time = `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
       modal = 'win';
-      hud.showDialog(true, L.winTitle, fmt(L.winText, { n: S.delivered, s: foundHere(), t: SPECIES.length, time }), [
+      hud.showDialog(true, fmt(L.winTitle, { region: L.regions[REGION.id] }), fmt(L.winText, { n: S.delivered, s: foundHere(), t: SPECIES.length, time }), [
         { act: 'win:ok', label: L.winGo, primary: true },
       ]);
     }
@@ -464,7 +542,7 @@ function start(): void {
     RS.rescued[i] = true;
     const p = nets.animalWorldPos(i, new THREE.Vector3());
     nets.setRescued(i);
-    S.coins += NET_BONUS;
+    S.coins += netBonus();
     const animal = NETS[i].animal;
     if (animal === 'turtle') {
       helpers.addTurtle(p);
@@ -916,7 +994,7 @@ function start(): void {
       const done = RS.zoneDoneAt[i] ? `✓${hms(RS.zoneDoneAt[i])}` : RS.milestones[i] >= 4 ? '✓' : '';
       return `${z.padEnd(w)} ${hms(RS.zoneTime[i]).padStart(7)} ${String(Math.round(bands[i] * 100)).padStart(3)}% ${done.padStart(8)}`;
     });
-    return [`⏱ ${hms(S.time)}`, ...rows].join('\n');
+    return [`⏱ ${hms(S.time)} · ${L.regions[REGION.id]}`, ...rows].join('\n');
   }
 
   const clock = new THREE.Timer();

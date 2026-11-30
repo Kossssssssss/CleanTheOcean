@@ -1,6 +1,6 @@
 import { L } from './i18n';
 
-export type ShopTab = 'gear' | 'helpers' | 'boat';
+export type ShopTab = 'gear' | 'helpers' | 'boat' | 'map';
 
 export interface Card {
   act: string;
@@ -64,6 +64,7 @@ export class Hud {
             <button data-act="tab:gear">${L.tabs.gear}</button>
             <button data-act="tab:helpers">${L.tabs.helpers}</button>
             <button data-act="tab:boat">${L.tabs.boat}</button>
+            <button data-act="tab:map">${L.tabs.map}</button>
           </div>
           <div class="cards"></div>
         </div>

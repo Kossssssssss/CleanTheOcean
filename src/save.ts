@@ -6,7 +6,7 @@ import { platform } from './platform';
 const KEY = 'clean-ocean-save-v3';
 
 /** Версія формату збереження. Старі збереження без поля `version` — це версія 1. */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export type RawSave = Record<string, any>;
 
@@ -25,6 +25,13 @@ const MIGRATIONS: Record<number, (d: RawSave) => RawSave> = {
     }
     return { ...rest, region: 'bay', regions: { bay } };
   },
+  // v2 → v3: знайдені види — окремо для кожного регіону (риби-клоуни на рифі повертаються заново)
+  2: (d) => {
+    const { species, ...rest } = d;
+    const regions: RawSave = { ...rest.regions };
+    regions.bay = { ...regions.bay, species: species ?? [] };
+    return { ...rest, regions };
+  },
 };
 
 /** Прогрес у конкретному регіоні. */
@@ -36,7 +43,11 @@ export interface RegionSave {
   gone: number[];
   rescued: boolean[];
   milestones: number[];
+  /** Знайдені види цього регіону. */
+  species: SpeciesId[];
   won: boolean;
+  /** Середня чистота регіону (для карти, коли регіон не завантажений). */
+  clean: number;
   /** Скільки секунд гри водолаз провів у кожній зоні. */
   zoneTime: number[];
   /** На якій секунді гри зону очищено на 100% (0 — ще ні). */
@@ -50,8 +61,9 @@ export interface SaveData {
   coins: number;
   levels: Levels;
   cleaners: number;
-  species: SpeciesId[];
   muted: boolean;
+  /** Регіони, про відкриття яких уже сказали гравцю. */
+  mapNotified: RegionId[];
   delivered: number;
   time: number;
   tutorial: number;
@@ -66,7 +78,9 @@ export function defaultRegionSave(id: RegionId): RegionSave {
     gone: [],
     rescued: REGIONS[id].nets.map(() => false),
     milestones: new Array(BAND_COUNT).fill(0),
+    species: [],
     won: false,
+    clean: 0,
     zoneTime: new Array(BAND_COUNT).fill(0),
     zoneDoneAt: new Array(BAND_COUNT).fill(0),
   };
@@ -79,8 +93,8 @@ export function defaultSave(): SaveData {
     coins: 0,
     levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0 },
     cleaners: 0,
-    species: [],
     muted: false,
+    mapNotified: [],
     delivered: 0,
     time: 0,
     tutorial: 0,
@@ -100,6 +114,7 @@ function normalizeRegion(id: RegionId, d: RawSave): RegionSave {
   r.gone = Array.isArray(d.gone) ? d.gone.filter((n: unknown) => typeof n === 'number') : [];
   r.rescued = base.rescued.map((_, i) => !!d.rescued?.[i]);
   r.milestones = base.milestones.map((_, i) => d.milestones?.[i] ?? 0);
+  r.species = Array.isArray(d.species) ? d.species : [];
   r.zoneTime = base.zoneTime.map((_, i) => d.zoneTime?.[i] ?? 0);
   r.zoneDoneAt = base.zoneDoneAt.map((_, i) => d.zoneDoneAt?.[i] ?? 0);
   r.anchorsOwned = Math.min(r.anchorsOwned, REGIONS[id].anchors.length - 1);

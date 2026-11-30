@@ -2,8 +2,11 @@ import type { SpeciesId, UpgradeId } from './config';
 
 const uk = {
   title: 'Clean the Ocean',
-  regions: { bay: 'Бухта' },
-  zones: { bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'] },
+  regions: { bay: 'Бухта', reef: 'Кораловий риф' },
+  zones: {
+    bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
+    reef: ['Лагуна', 'Кораловий сад', 'Рифова стіна', 'Синя прірва'],
+  },
   zoneClean: '{zone} · чисто {pct}%',
   depth: '{n} м',
   hintKeys: 'Пливи: WASD · огляд: права кнопка миші або Q/R · колесо — зум',
@@ -34,7 +37,7 @@ const uk = {
   faintKeep: '📺 Повернути улов',
   faintToast: 'Кисень скінчився! Улов загублено',
   ok: 'Гаразд',
-  tabs: { gear: 'Спорядження', helpers: 'Помічники', boat: 'Човен' },
+  tabs: { gear: 'Спорядження', helpers: 'Помічники', boat: 'Човен', map: 'Карта' },
   upgrades: {
     oxygen: ['Балон', '+8 с кисню'],
     cargo: ['Мішок', '+3 місця'],
@@ -59,7 +62,11 @@ const uk = {
   unknown: '???',
   reset: 'Почати заново',
   resetConfirm: 'Точно? Натисни ще раз',
-  winTitle: 'Океан чистий! 🐋',
+  winTitle: '{region} — чисто! 🐋',
+  regionClean: 'Чисто {pct}%',
+  regionNew: 'Ще не досліджено',
+  regionOpened: 'Відкрито нове море: {region}! Вкладка «Карта» 🗺',
+  regionWelcome: '{region}! Тут сміття вдвічі дорожче 💰',
   winText: 'Сміття: {n} · Види: {s}/{t} · Час: {time}',
   winGo: 'Плавати далі',
   species: {
@@ -83,8 +90,11 @@ type Dict = typeof uk;
 
 const en: Dict = {
   title: 'Clean the Ocean',
-  regions: { bay: 'The Bay' },
-  zones: { bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'] },
+  regions: { bay: 'The Bay', reef: 'Coral Reef' },
+  zones: {
+    bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
+    reef: ['Lagoon', 'Coral Garden', 'Reef Wall', 'Blue Drop-off'],
+  },
   zoneClean: '{zone} · {pct}% clean',
   depth: '{n} m',
   hintKeys: 'Swim: WASD · look: right mouse or Q/R · wheel: zoom',
@@ -115,7 +125,7 @@ const en: Dict = {
   faintKeep: '📺 Keep the haul',
   faintToast: 'Out of oxygen! Haul lost',
   ok: 'OK',
-  tabs: { gear: 'Gear', helpers: 'Helpers', boat: 'Boat' },
+  tabs: { gear: 'Gear', helpers: 'Helpers', boat: 'Boat', map: 'Map' },
   upgrades: {
     oxygen: ['Tank', '+8 s of air'],
     cargo: ['Bag', '+3 slots'],
@@ -140,7 +150,11 @@ const en: Dict = {
   unknown: '???',
   reset: 'Start over',
   resetConfirm: 'Sure? Tap again',
-  winTitle: 'The ocean is clean! 🐋',
+  winTitle: '{region} is clean! 🐋',
+  regionClean: '{pct}% clean',
+  regionNew: 'Unexplored',
+  regionOpened: 'New sea unlocked: {region}! See the Map tab 🗺',
+  regionWelcome: '{region}! Trash is worth twice as much here 💰',
   winText: 'Trash: {n} · Species: {s}/{t} · Time: {time}',
   winGo: 'Keep swimming',
   species: {
