@@ -142,6 +142,40 @@ canvas {
     opacity: 0.6;
   }
 }
+/* ПК: приціл, коли курсор захоплено (камера за мишкою) */
+.crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -9px 0 0 -9px;
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 50%;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  display: none;
+}
+.crosshair.on {
+  display: block;
+}
+.lock-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+.lock-hint.on {
+  display: block;
+}
 /* .narrow ставить src/view.ts за шириною гри (не вікна: на телефоні гра може бути повернута) */
 :where(.narrow) .stats {
   font-size: 14px;

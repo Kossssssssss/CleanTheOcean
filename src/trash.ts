@@ -146,7 +146,8 @@ export class TrashField {
       const home = new THREE.Vector3(x, floor + 0.15, z);
       let drift: TrashItem['drift'] = null;
       if (floats) {
-        home.y = Math.min(floor + 2.2 + rand() * 2.6, WORLD.surfaceY - 0.6);
+        // Легке сміття дрейфує низько над дном, на висоті водолаза — не здається, що треба спливати
+        home.y = Math.min(floor + 1.1 + rand() * 1.3, WORLD.surfaceY - 0.6);
         drift = [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28];
       }
       e.set((rand() - 0.5) * 0.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.6);

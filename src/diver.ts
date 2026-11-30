@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { WORLD, DOLPHIN, clamp } from './config';
-import { heightAt, GroundRing } from './world';
+import { heightAt, floorAt, GroundRing } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const tmpN = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
 
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -36,7 +40,10 @@ export class Diver {
   private readonly bagMesh: THREE.Mesh;
   private readonly fill: THREE.Mesh;
   private readonly ring = new GroundRing(64, 0x7ff0ff, 0.35);
+  private readonly shadow: THREE.Mesh;
+  private readonly shadowMat: THREE.MeshBasicMaterial;
   private yaw = 0;
+  private slope = 0;
   private t = 0;
   private kickPhase = 0;
   private strokePhase = 0;
@@ -81,6 +88,45 @@ export class Diver {
 
     // Кільце на дні показує радіус сітки
     scene.add(this.ring.mesh);
+
+    // М'яка тінь на дні: одразу видно, що водолаз пливе над самим дном, а не в товщі води
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0.55, 'rgba(0,0,0,0.75)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      map: new THREE.CanvasTexture(c),
+      transparent: true,
+      depthWrite: false,
+      fog: false, // туман перефарбував би чорне в колір води — тінь зникла б
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+    // Витягнута вздовж тіла (з ластами ~2 м) і трохи ширша — щоб виглядала з-під водолаза
+    this.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.5).rotateX(-Math.PI / 2), this.shadowMat);
+    this.shadow.renderOrder = -1;
+    scene.add(this.shadow);
+  }
+
+  /** Тінь лягає на дно під водолазом і повторює нахил рельєфу. */
+  private placeShadow(): void {
+    const { x, z } = this.pos;
+    const floor = floorAt(x, z);
+    const e = 0.6;
+    const hx = (floorAt(x + e, z) - floorAt(x - e, z)) / (2 * e);
+    const hz = (floorAt(x, z + e) - floorAt(x, z - e)) / (2 * e);
+    this.shadow.position.set(x, floor + 0.04, z);
+    this.shadow.quaternion.setFromUnitVectors(UP, tmpN.set(-hx, 1, -hz).normalize()).multiply(tmpQ.setFromAxisAngle(UP, this.yaw));
+    const h = this.pos.y - floor;
+    this.shadowMat.opacity = 0.5 * clamp(1.6 - 0.4 * h, 0.35, 1);
+    this.shadow.scale.setScalar(1 + 0.12 * h);
   }
 
   /** Точка біля регулятора — звідси виходять бульбашки. */
@@ -126,7 +172,8 @@ export class Diver {
     this.t += dt;
     let tx = move.x * speed;
     let tz = move.z * speed;
-    let k = 1 - Math.exp(-dt * 3.5); // інерція у воді
+    // Інерція у воді: розганяється швидко (керування слухняне), а гальмує м'якше — ковзає
+    let k = 1 - Math.exp(-dt * (Math.hypot(move.x, move.z) > 0.05 ? 7 : 4));
     if (tow) {
       const dx = tow.x - this.pos.x;
       const dz = tow.z - this.pos.z;
@@ -145,21 +192,27 @@ export class Diver {
 
     const floor = heightAt(this.pos.x, this.pos.z);
     const ty = Math.max(Math.min(floor + WORLD.hover, WORLD.surfaceY), floor + 0.5);
+    const y0 = this.pos.y;
     this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * 4));
 
     const sp = Math.hypot(this.vel.x, this.vel.z);
     let turn = 0;
     if (sp > 0.3) {
       const target = Math.atan2(this.vel.x, this.vel.z);
-      turn = wrapAngle(target - this.yaw) * (1 - Math.exp(-dt * 6));
+      turn = wrapAngle(target - this.yaw) * (1 - Math.exp(-dt * 9));
       this.yaw += turn;
     }
     this.group.rotation.y = this.yaw;
 
+    // Нахил уздовж схилу: пливе вниз — голова опущена, вгору — піднята. Видно, що він тримається дна.
+    const vy = (this.pos.y - y0) / Math.max(dt, 1e-3);
+    const slope = sp > 0.5 ? clamp(Math.atan2(-vy, sp), -0.5, 0.5) : 0;
+    this.slope += (slope - this.slope) * (1 - Math.exp(-dt * 4));
+
     const kick = Math.min(1, sp / speed);
     this.body.position.y = Math.sin(this.t * 2) * 0.07;
     this.body.rotation.z = Math.sin(this.t * 1.3) * 0.05;
-    this.body.rotation.x = 0.12 - kick * 0.12;
+    this.body.rotation.x = 0.12 - kick * 0.12 + this.slope;
 
     // Ноги: поперемінний кроль від стегна, ласти запізнюються — «хлист».
     // Фазу накопичуємо, а не рахуємо як t·частота: інакше зміна швидкості смикає ласти.
@@ -202,6 +255,8 @@ export class Diver {
     const w = tier.r * 2 * 0.82 * (0.45 + 0.55 * Math.sqrt(f));
     this.fill.scale.set(w, Math.max(0.001, (tier.top - tier.bottom) * 0.85 * f), w);
     this.fill.position.y = tier.bottom + 0.015;
+
+    this.placeShadow();
 
     this.ring.mesh.visible = magnet > 0;
     if (magnet > 0) {

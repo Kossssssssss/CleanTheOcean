@@ -31,6 +31,7 @@ import {
   type Animal,
   type RegionId,
   type UpgradeId,
+  clamp,
 } from './config';
 import { L, fmt, lang } from './i18n';
 import { platform } from './platform';
@@ -579,51 +580,77 @@ function start(): void {
   }
 
   // ---------- камера ----------
-  // Камера позаду водолаза і повільно розвертається туди, куди він пливе.
-  // Огляд вручну: права кнопка миші / другий палець; колесо — відстань.
-  let camYaw = 0;
-  let camDist = 8;
-  let lookHold = 0;
+  // Камера дивиться на водолаза згори під кутом і сама НЕ крутиться: «вгору» на джойстику завжди = вгору на екрані,
+  // без «каруселі», коли тримаєш джойстик убік. Згори добре видно дно, над яким пливемо.
+  // Повернути/нахилити: на ПК — мишкою (курсор захоплено) або Q·R, на телефоні — другим пальцем; колесо — відстань.
+  // camPitch — нахил камери: 0.72 (~41°) звично, 1.25 (~72°) майже згори.
+  // Нижче за CAM_LOOK_FLOOR камера опускається за спину водолаза й задирає погляд угору — на воду й поверхню.
+  const CAM_PITCH_MIN = -0.25;
+  const CAM_PITCH_MAX = 1.25;
+  const CAM_LOOK_FLOOR = 0.3; // до цього нахилу приціл ще дивиться на дно
+  const CAM_ORBIT_MIN = 0.12; // нижче камера вже не опускається, лише дивиться вгору
+  const CAM_MIN_PITCH = 0.64; // на мілині над головою мало води — нижче не опускаємо, а підсуваємо ближче
+  const CAM_CEIL = -0.4; // не виринати над водою
+  let camYaw = 0; // куди повернув гравець
+  let camYawShown = 0; // плавно доганяє camYaw
+  let camPitch = 0.72;
+  let camPitchShown = 0.72; // плавно доганяє camPitch
+  let camDist = 9;
+  const camFocus = new THREE.Vector3();
+  const camAhead = new THREE.Vector3();
   const camWanted = new THREE.Vector3();
   const camLook = new THREE.Vector3();
   const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-  const smooth = (a: number, b: number, x: number) => {
-    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-  };
 
   function placeCamera(dt: number): void {
-    if (dt > 0) {
-      lookHold = Math.max(0, lookHold - dt);
-      const sp = Math.hypot(diver.vel.x, diver.vel.z);
-      if (lookHold <= 0 && sp > 0.4) {
-        const diff = wrapAngle(Math.atan2(diver.vel.x, diver.vel.z) - camYaw);
-        // Коли пливемо просто на камеру — не крутимо її, щоб не було «каруселі»
-        const follow = 1 - smooth(1.7, 2.5, Math.abs(diff));
-        camYaw = wrapAngle(camYaw + diff * (1 - Math.exp(-dt * 1.6 * follow * Math.min(1, sp / 3))));
-      }
-    }
-    const fx = Math.sin(camYaw);
-    const fz = Math.cos(camYaw);
-    camWanted.set(diver.pos.x - fx * camDist, diver.pos.y + camDist * 0.55, diver.pos.z - fz * camDist);
+    const snap = dt < 0;
+    const ease = (rate: number) => (snap ? 1 : 1 - Math.exp(-dt * rate));
+    // Поворот і нахил з інерцією: ривки миші й клавіш Q/R згладжуються
+    camYawShown = wrapAngle(camYawShown + wrapAngle(camYaw - camYawShown) * ease(8));
+    camPitchShown += (camPitch - camPitchShown) * ease(8);
+    const pitch = camPitchShown;
+    // Трохи наперед по ходу руху — видно, куди пливеш
+    if (snap) camAhead.set(0, 0, 0);
+    camAhead.x += (clamp(diver.vel.x * 0.25, -1.6, 1.6) - camAhead.x) * ease(2.5);
+    camAhead.z += (clamp(diver.vel.z * 0.25, -1.6, 1.6) - camAhead.z) * ease(2.5);
+    camFocus.x += (diver.pos.x + camAhead.x - camFocus.x) * ease(9);
+    camFocus.z += (diver.pos.z + camAhead.z - camFocus.z) * ease(9);
+    camFocus.y += (diver.pos.y - camFocus.y) * ease(2.5); // горбки дна не трусять камеру
+
+    const fx = Math.sin(camYawShown);
+    const fz = Math.cos(camYawShown);
+    // Дивимось угору (0…1): камера трохи ближче, як у грі, коли вона притискається до землі
+    const lookUp = clamp((CAM_LOOK_FLOOR - pitch) / (CAM_LOOK_FLOOR - CAM_PITCH_MIN), 0, 1);
+    const orbit = Math.max(pitch, CAM_ORBIT_MIN);
+    const dist = camDist * (1 - 0.3 * lookUp);
+    const up = Math.min(dist * Math.sin(orbit), Math.max(0.6, CAM_CEIL - camFocus.y));
+    const back = Math.max(2.5, Math.min(dist * Math.cos(orbit), up / Math.tan(Math.min(orbit, CAM_MIN_PITCH))));
+    camWanted.set(camFocus.x - fx * back, camFocus.y + up, camFocus.z - fz * back);
     // Біля берега й стінок дно виходить із води — підсуваємо камеру ближче, щоб вона лишалась під водою
-    for (let i = 0; i < 14 && heightAt(camWanted.x, camWanted.z) + 0.8 > -0.4; i++) {
-      camWanted.x += fx * 0.7;
-      camWanted.z += fz * 0.7;
+    for (let i = 0; i < 14 && heightAt(camWanted.x, camWanted.z) + 0.8 > CAM_CEIL; i++) {
+      camWanted.x += fx * 0.5;
+      camWanted.z += fz * 0.5;
     }
     [camWanted.x, camWanted.z] = clearOf(camWanted.x, camWanted.z, 0.6, false); // не всередині палі причалу
-    camWanted.y = Math.min(camWanted.y, -0.4); // не виринати над водою
+    camWanted.y = Math.min(camWanted.y, CAM_CEIL);
     camWanted.y = Math.max(camWanted.y, heightAt(camWanted.x, camWanted.z) + 0.8);
-    if (dt < 0) camera.position.copy(camWanted);
-    else camera.position.lerp(camWanted, 1 - Math.exp(-dt * 6));
-    camLook.set(diver.pos.x + fx * 4, diver.pos.y - 0.4, diver.pos.z + fz * 4);
+    camera.position.lerp(camWanted, ease(14));
+    // Центр екрана (приціл) — точка на дні попереду водолаза; що нижче камера, то далі. Водолаз — трохи нижче центру.
+    const aim = 1.2 + 2.2 / Math.tan(Math.max(pitch, CAM_LOOK_FLOOR));
+    camLook.set(camFocus.x + fx * aim, camFocus.y - 0.9, camFocus.z + fz * aim);
+    if (pitch < CAM_LOOK_FLOOR) {
+      // Задираємо погляд: кут донизу зменшується й переходить у кут угору (до ~22°)
+      const h = Math.hypot(camLook.x - camera.position.x, camLook.z - camera.position.z);
+      const down = Math.atan2(camera.position.y - camLook.y, h) - (CAM_LOOK_FLOOR - pitch) * 0.9;
+      camLook.y = camera.position.y - Math.tan(down) * h;
+    }
     camera.lookAt(camLook);
   }
 
-  /** Напрям руху у світі відносно камери: «вгору» на джойстику = куди дивиться камера. */
+  /** Напрям руху у світі відносно камери: «вгору» на джойстику = вгору на екрані. */
   function worldMove(v: { x: number; y: number }): { x: number; z: number } {
-    const fx = Math.sin(camYaw);
-    const fz = Math.cos(camYaw);
+    const fx = Math.sin(camYawShown);
+    const fz = Math.cos(camYawShown);
     return { x: -fz * v.x + fx * v.y, z: fx * v.x + fz * v.y };
   }
   placeCamera(-1);
@@ -799,6 +826,7 @@ function start(): void {
   // ---------- цикл ----------
   let T = 0;
   let atBase = true;
+  let wasAtBase = true;
   let fadeIn = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -820,17 +848,13 @@ function start(): void {
     const towing = helpers.towing;
     input.enabled = !paused && faint <= 0 && !towing;
     const look = input.takeLook();
-    if (look) {
-      camYaw = wrapAngle(camYaw - look * 0.006);
-      lookHold = 1.5;
-    }
+    if (look.x) camYaw = wrapAngle(camYaw - look.x * 0.005);
+    // Мишку вперед — дивимось вище, аж до поверхні води; на себе — згори на дно
+    if (look.y) camPitch = clamp(camPitch + look.y * 0.004, CAM_PITCH_MIN, CAM_PITCH_MAX);
     const turn = input.turn;
-    if (turn && !paused) {
-      camYaw = wrapAngle(camYaw - turn * dt * 2);
-      lookHold = 1.5;
-    }
+    if (turn && !paused) camYaw = wrapAngle(camYaw - turn * dt * 2);
     const zoom = input.takeZoom();
-    if (zoom) camDist = Math.min(12, Math.max(4.5, camDist + zoom * 0.004));
+    if (zoom) camDist = Math.min(14, Math.max(5, camDist + zoom * 0.005));
     const iv = input.vector;
     if (goTo && (goTo.state !== 'idle' || iv.x !== 0 || iv.y !== 0 || towing || paused || faint > 0)) goTo = null;
     if (netBoost > 0 && !paused) netBoost = Math.max(0, netBoost - dt);
@@ -1012,6 +1036,11 @@ function start(): void {
     updateArrow(dt, full);
 
     hud.showShop(atBase && live);
+    // ПК: курсор потрібен у діалогах і біля кошика (магазин) — відпускаємо; далі гравець клацає по грі
+    input.canLock = live;
+    if (!live || (atBase && !wasAtBase)) input.unlock();
+    wasAtBase = atBase;
+    input.setLockHint(!isTouch && input.lockAvailable && live && !atBase && !input.locked ? L.clickToLook : null);
     hud.setOxygen(oxygen / stats.oxygen);
     hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
     hud.setLift(salvage.any ? bags : null, S.levels.lift);
@@ -1022,6 +1051,10 @@ function start(): void {
 
     // Підсвітка сміття під курсором і цілі, до якої пливемо
     hoverThink -= dt;
+    if (input.locked) {
+      hoverX = view.w / 2; // курсор захоплено — підсвічуємо сміття під прицілом
+      hoverY = view.h / 2;
+    }
     if (hoverThink <= 0 && hoverX >= 0) {
       hoverThink = 0.08;
       hovered = live ? pick(hoverX, hoverY) : null;
