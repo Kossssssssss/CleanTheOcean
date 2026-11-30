@@ -1027,6 +1027,7 @@ function start(): void {
         trash,
         helpers,
         jellies,
+        life,
         get bands() {
           return bands;
         },

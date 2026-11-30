@@ -125,7 +125,11 @@ export type SpeciesId =
   | 'tuna'
   | 'lantern'
   | 'sunfish'
-  | 'whale';
+  | 'whale'
+  | 'seahorse'
+  | 'moray'
+  | 'shark'
+  | 'manta';
 
 export type Behavior = 'school' | 'wander' | 'floor' | 'glide' | 'giant';
 
@@ -167,12 +171,16 @@ const BAY_SPECIES: SpeciesDef[] = [
 const REEF_SPECIES: SpeciesDef[] = [
   { id: 'clown', band: 0, at: 0.15, color: 0xff7a1a, look: { model: 'fish_clown', behavior: 'wander', count: 16, groups: 8, scale: 0.55, height: 1.1 } },
   { id: 'crab', band: 0, at: 0.55, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 10, groups: 10, scale: 0.42, height: 0 } },
+  { id: 'seahorse', band: 0, at: 0.8, color: 0xf2b632, look: { model: 'seahorse', behavior: 'wander', count: 8, groups: 8, scale: 0.9, height: 0.9 } },
   { id: 'tang', band: 1, at: 0.15, color: 0x2563eb, look: { model: 'fish_tang', behavior: 'school', count: 28, groups: 3, scale: 0.7, height: 2.2 } },
   { id: 'parrot', band: 1, at: 0.45, color: 0x34d399, look: { model: 'fish_parrot', behavior: 'wander', count: 12, groups: 6, scale: 0.9, height: 1.4 } },
   { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'moray', band: 1, at: 0.7, color: 0x7c8a35, look: { model: 'moray', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.5 } },
   { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 5, groups: 5, scale: 1.3, height: 1.2 } },
+  { id: 'shark', band: 2, at: 0.4, color: 0x6f7f8b, look: { model: 'shark', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
   { id: 'tuna', band: 2, at: 0.6, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 18, groups: 2, scale: 1.25, height: 3.5 } },
   { id: 'lantern', band: 3, at: 0.25, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 30, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+  { id: 'manta', band: 3, at: 0.9, color: 0x1f2a33, look: { model: 'manta', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 5 } },
 ];
 
 // ---------- регіони ----------
@@ -256,6 +264,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
       { model: 'trash_rings', weight: 2.5, minZ: 0 },
       { model: 'trash_tire', weight: 1.5, minZ: 40 },
       { model: 'trash_barrel', weight: 1, minZ: 95 },
+      { model: 'trash_flipflop', weight: 3, minZ: 0 },
+      { model: 'trash_sunscreen', weight: 3, minZ: 0 },
+      { model: 'trash_line', weight: 2.5, minZ: 20 },
     ],
     valueMul: 2,
     flora: { corals: 110, kelp: 0, seagrass: 160 },

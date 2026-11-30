@@ -21,6 +21,10 @@ const SWIM: Record<string, PatchOpts> = {
   ray: { swim: 'flap', amp: 0.35, freq: 2.2, len: 1.2, x0: 0.2 },
   whale: { swim: 'body', amp: 0.6, freq: 1.1, len: 5 },
   crab: {},
+  moray: { swim: 'fish', amp: 0.12, freq: 4, len: 0.9 },
+  seahorse: { swim: 'jelly', amp: 0.06 },
+  shark: { swim: 'fish', amp: 0.1, freq: 3.2, len: 1.1 },
+  manta: { swim: 'flap', amp: 0.35, freq: 1.3, len: 1.6, x0: 0.35 },
 };
 
 interface Plant {

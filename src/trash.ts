@@ -19,6 +19,9 @@ const STATS: Record<string, TrashStats> = {
   trash_rings: { slots: 1, value: 2, float: 0.8 },
   trash_tire: { slots: 2, value: 4, float: 0 },
   trash_barrel: { slots: 3, value: 7, float: 0 },
+  trash_flipflop: { slots: 1, value: 1, float: 0.6 },
+  trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
+  trash_line: { slots: 1, value: 2, float: 0.5 },
 };
 
 type TrashKind = TrashSpawn & TrashStats;

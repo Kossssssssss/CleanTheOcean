@@ -358,6 +358,9 @@ def tail_points(kind, yr, tl, th, sh):
             pts.append((yr + tl * 0.35 + tl * 0.65 * math.cos(a), th * math.sin(a)))
         pts.append((yr - 0.02, -sh))
         return pts
+    if kind == "shark":  # верхня лопать довша за нижню
+        return [(yr - 0.02, sh), (yr + tl * 0.55, th * 0.6), (yr + tl, th * 1.25), (yr + tl * 0.82, th * 0.85),
+                (yr + tl * 0.45, 0.0), (yr + tl * 0.5, -th * 0.55), (yr - 0.02, -sh)]
     # square
     return [(yr - 0.02, sh), (yr + tl * 0.9, th), (yr + tl, th * 0.4), (yr + tl, -th * 0.4), (yr + tl * 0.9, -th),
             (yr - 0.02, -sh)]
@@ -1264,6 +1267,162 @@ def build_station():
     poly([(y + 0.3, z) for y, z in arrow], "yz", 1.23, 0.01).color(white).obj("st_arrow", r)
 
 
+# ---------------------------------------------------------------- кораловий риф: тварини
+
+def build_moray():
+    """Мурена: довге оливкове тіло в темних плямах, суцільний плавець уздовж спини."""
+    r = root("moray")
+    L = 1.8
+    pw = lambda t: curve([(0, 0.0), (0.03, 0.035), (0.1, 0.06), (0.3, 0.07), (0.7, 0.06), (0.92, 0.035), (1.0, 0.004)], t)
+    pt = lambda t: curve([(0, 0.0), (0.03, 0.035), (0.1, 0.075), (0.3, 0.09), (0.7, 0.08), (0.92, 0.05), (1.0, 0.01)], t)
+    pb = lambda t: curve([(0, 0.0), (0.03, 0.03), (0.1, 0.065), (0.3, 0.08), (0.7, 0.07), (0.92, 0.04), (1.0, 0.01)], t)
+    b = body(pw, pt, pb, L, 14, 30)
+    b.color(countershade(L, 0, pt, pb, M(0x5d6b2a, 0.5), M(0x7c8a35, 0.5), M(0xb8b56a, 0.5), 0.3, -0.35,
+                         spots(0.3, M(0x2b3014, 0.5), 31)))
+    b.obj("moray_body", r, True)
+    y = lambda t: (t - 0.5) * L
+    fin = M(0x6b7a30, 0.5)
+    top = [(y(t / 20), pt(t / 20) * 0.9) for t in range(2, 20)]
+    poly(top + [(yy, z + 0.05) for yy, z in reversed(top)], "yz", 0, 0.01).color(fin).obj("moray_dorsal", r)
+    bot = [(y(t / 20), -pb(t / 20) * 0.9) for t in range(10, 20)]
+    poly(bot + [(yy, z - 0.035) for yy, z in reversed(bot)], "yz", 0, 0.01).color(fin).obj("moray_anal", r)
+    for side in (-1, 1):
+        eye(r, side * pw(0.07) * 0.8, y(0.07), pt(0.07) * 0.4, 0.016, 0xd9c27a, f"moray_eye{side}")
+    # Прочинена паща
+    poly([(y(0.0), -0.005), (y(0.06), -0.012), (y(0.06), -0.022)], "yz", 0, 0.05).color(M(0x2a1212, 0.6)).obj("moray_mouth", r)
+
+
+def build_seahorse():
+    """Морський коник: стоїть вертикально, хвіст закручений спіраллю, морда трубочкою на −Y."""
+    r = root("seahorse")
+    gold, band = M(0xf2b632, 0.45), M(0xd98a1a, 0.5)
+    # Тулуб із «кільцями»
+    pts = [(0.0, 0.42), (-0.01, 0.36), (-0.03, 0.28), (-0.035, 0.2), (-0.02, 0.12), (0.01, 0.05), (0.03, -0.02), (0.04, -0.09)]
+    rad = [0.045, 0.05, 0.065, 0.07, 0.062, 0.05, 0.04, 0.032]
+    c = 0.09
+    for i in range(12):  # спіраль хвоста навколо (y=c, z=−0.13)
+        a = math.pi + i * 0.62
+        rr_ = 0.05 * (1 - i / 14)
+        pts.append((c + math.cos(a) * rr_, -0.13 + math.sin(a) * rr_))
+        rad.append(0.03 * (1 - i / 13) + 0.006)
+    for i in range(len(pts) - 1):
+        (y0, z0), (y1, z1) = pts[i], pts[i + 1]
+        limb((0, y0, z0), (0, y1, z1), rad[i], rad[i + 1], 7).color(band if i % 2 else gold).obj(f"seahorse_seg{i}", r, True)
+        sphere(7, 4, rad[i + 1]).color(gold).move(0, y1, z1).obj(f"seahorse_joint{i}", r, True)
+    # Голова, морда, корона
+    sphere(12, 8, 0.5).scale(0.09, 0.12, 0.1).rot("X", 0.5).move(0, -0.03, 0.44).color(gold).obj("seahorse_head", r, True)
+    limb((0, -0.08, 0.43), (0, -0.2, 0.39), 0.024, 0.018, 8).color(band).obj("seahorse_snout", r, True)
+    cyl(6, 0.022, 0.006, 0.07).move(0, 0.0, 0.52).color(band).obj("seahorse_crown", r)
+    # Спинний плавець
+    poly([(0.04, 0.24), (0.09, 0.27), (0.1, 0.18), (0.05, 0.15)], "yz", 0, 0.008).color(M(0xffe08a, 0.4)).obj("seahorse_fin", r)
+    for side in (-1, 1):
+        eye(r, side * 0.04, -0.06, 0.46, 0.018, 0x3a2a10, f"seahorse_eye{side}")
+
+
+def build_reef_shark():
+    """Рифова акула: сіра, з білими кінчиками плавців і зябровими щілинами."""
+    white = M(0xf4f6f7, 0.4)
+
+    def extra(r, L, y0, pw, pt, pb):
+        # Білий кінчик спинного плавця
+        poly([(y0 - 0.13 * L, pt(0.4) + 0.27), (y0 - 0.09 * L, pt(0.42) + 0.33), (y0 - 0.06 * L, pt(0.44) + 0.25)], "yz", 0, 0.014) \
+            .color(white).obj("shark_tip", r)
+        # Другий спинний плавець
+        yb = y0 + 0.22 * L
+        poly([(yb, pt(0.72) * 0.85), (yb + 0.08, pt(0.74) + 0.09), (yb + 0.14, pt(0.76) * 0.85)], "yz", 0, 0.012) \
+            .color(M(0x6f7f8b, 0.45)).obj("shark_dorsal2", r)
+        for side in (-1, 1):
+            for i in range(4):
+                t = 0.17 + i * 0.022
+                box(0.006, 0.008, 0.09).move(side * pw(t) * 0.97, y0 + (t - 0.5) * L, 0.0).color(M(0x4b5964, 0.5)) \
+                    .obj(f"shark_gill{i}{side}", r)
+
+    make_fish("shark", dict(L=2.2, W=0.2, Ht=0.22, Hb=0.2, taper=0.8, top=0x6f7f8b, mid=0x9fadb7, belly=0xeef2f4, fin=0x6f7f8b,
+                            tailc=0x6f7f8b, tail="shark", tl=0.55, th=0.36, split=0.1, dorsal=(0.33, 0.47, 0.32),
+                            anal=(0.66, 0.74, 0.08), pect=0.25, eye=0.018, eye_t=0.1, iris=0x1a1a1a, extra=extra,
+                            subsurf=1, seg=16, rings=14))
+
+
+def build_manta():
+    """Манта: широкі загострені крила, темна спина з білими «плечима», ріжки-лопаті попереду."""
+    r = root("manta")
+    p = sphere(28, 14, 0.5)
+
+    def f(c):
+        x, y, z = c.x, -c.z, c.y
+        t = y + 0.5
+        rad = math.hypot(x, z)
+        dx, dz = (x / rad, z / rad) if rad > 1e-6 else (0.0, 0.0)
+        R = 1.0 if rad > 1e-6 else 0.0
+        wt = (0.3 + 1.9 * (t / 0.42) ** 0.7) if t < 0.42 else (2.2 * max(0.0, 1 - (t - 0.42) / 0.58) ** 1.6 + 0.12)
+        th = 0.2 * math.sin(math.pi * t) ** 0.6 + 0.01
+        nx = dx * wt * R
+        nz = dz * th * (1 - 0.9 * abs(dx) ** 1.5) * R - 0.06 * (nx / 2.2) ** 2
+        sweep = 0.45 * (abs(nx) / 2.2) ** 2  # кінчики крил відведені назад
+        return (nx, y * 1.6 + sweep, nz)
+
+    def col(fc):
+        c = center(fc)
+        if fc.normal.z < -0.2:
+            return M(0xf2f4f5, 0.5)
+        if -0.45 < c.y < -0.05 and 0.25 < abs(c.x) < 0.9:
+            return M(0xdfe6ea, 0.5)
+        return M(0x1f2a33, 0.5)
+
+    p.xf(f).color(col).obj("manta_body", r, True)
+    dark = M(0x1f2a33, 0.5)
+    for side in (-1, 1):
+        # Головні лопаті
+        box(0.07, 0.32, 0.03).xf(lambda c: (c.x, c.y, c.z + 0.12 * (c.y + 0.16) ** 2)).move(side * 0.24, -0.92, -0.02) \
+            .color(dark).obj("manta_lobe", r, True)
+        eye(r, side * 0.32, -0.72, 0.02, 0.03, 0x10151a, f"manta_eye{side}")
+    tube(6, 0.03, 0.004, 0.7, 3).rot("X", -math.pi / 2).move(0, 0.78, 0).color(dark).obj("manta_tail", r, True)
+
+
+# ---------------------------------------------------------------- кораловий риф: сміття
+
+def build_reef_trash():
+    # Клубок волосіні з поплавцем
+    r = root("trash_line")
+    rr = random.Random(21)
+    for i in range(8):
+        col = M(0xff8a2a, 0.4) if i % 4 == 0 else M(0x9ee6dc, 0.2)
+        torus(0.09 + rr.random() * 0.07, 0.006, 20, 3).scale(1, 0.6 + rr.random() * 0.5, 1) \
+            .rot("X", rr.random() * 3).rot("Y", rr.random() * 3).rot("Z", rr.random() * 3).color(col).obj(f"line_{i}", r)
+    sphere(10, 6, 0.045).color(lambda f: M(0xe23b3b, 0.4) if center(f).z > 0 else M(0xf5f5f5, 0.4)).move(0.16, 0.05, 0.02) \
+        .obj("line_float", r, True)
+
+    # Шльопанець
+    r = root("trash_flipflop")
+    ys = [-0.15 + i * 0.3 / 14 for i in range(15)]
+    w = lambda y: 0.04 + 0.012 * math.cos((y + 0.15) / 0.3 * TAU) + 0.008 * (y / 0.15)
+    w = lambda y, w0=w: w0(y) * math.sqrt(max(0.05, 1 - (y / 0.155) ** 8))
+    outline = [(w(y), y) for y in ys] + [(-w(y), y) for y in reversed(ys)]
+    poly(outline, "xy", 0.012, 0.024).color(lambda f: M(0x35b6ff, 0.6) if f.normal.z > 0.5 else M(0x1f5f99, 0.7)) \
+        .obj("flipflop_sole", r)
+    strap = M(0xf5f5f5, 0.4)
+    post = (0, -0.08, 0.03)
+    for side in (-1, 1):
+        limb(post, (side * 0.035, 0.0, 0.045), 0.008, 0.008, 6).color(strap).obj("flipflop_strap", r, True)
+        limb((side * 0.035, 0.0, 0.045), (side * 0.045, 0.03, 0.02), 0.008, 0.008, 6).color(strap).obj("flipflop_strap2", r, True)
+
+    # Флакон крему від засмаги
+    r = root("trash_sunscreen")
+    prof = [(0.0, 0.0), (0.05, 0.0), (0.06, 0.015), (0.064, 0.06), (0.064, 0.15), (0.058, 0.18), (0.035, 0.2), (0.03, 0.205),
+            (0.035, 0.205), (0.035, 0.245), (0.0, 0.245)]
+
+    def scol(f):
+        z = center(f).z
+        if z > 0.2:
+            return M(0x2a8fd8, 0.4)
+        if 0.06 < z < 0.13:
+            return M(0xfffbe8, 0.5)
+        return M(0xffb020, 0.35)
+
+    lathe(prof, 16).scale(1.0, 0.6, 1.0).color(scol).move(0, 0, -0.12).rot("Y", math.pi / 2).obj("sunscreen", r, True)
+    sphere(8, 5, 0.022).color(M(0xff6a00, 0.4)).move(0.0, -0.035, 0.0).obj("sunscreen_logo", r, True)
+
+
 # ---------------------------------------------------------------- збірка
 
 build_fish()
@@ -1274,10 +1433,15 @@ build_ray()
 build_sunfish()
 build_crab()
 build_jelly()
+build_moray()
+build_seahorse()
+build_reef_shark()
+build_manta()
 build_diver()
 build_bags()
 build_boat()
 build_trash()
+build_reef_trash()
 build_flora()
 build_props()
 build_station()

@@ -83,6 +83,10 @@ const uk = {
     lantern: ['Риби-ліхтарики', 'Світяться в темряві глибин.'],
     sunfish: ['Риба-місяць', 'Найважча кісткова риба у світі.'],
     whale: ['Горбатий кит', 'Повертається лише в найчистіші води.'],
+    seahorse: ['Морські коники', 'Тримаються хвостом за корали; малят виношують татусі.'],
+    moray: ['Мурени', 'Ховаються в щілинах рифу — не чіпай, кусаються!'],
+    shark: ['Рифові акули', 'Сором’язливі мисливці, що бережуть риф здоровим.'],
+    manta: ['Манта', 'Найбільший скат: крила до 7 метрів. Пливе лише в чисту воду.'],
   } as Record<SpeciesId, [string, string]>,
 };
 
@@ -171,6 +175,10 @@ const en: Dict = {
     lantern: ['Lanternfish', 'They glow in the dark of the deep.'],
     sunfish: ['Ocean sunfish', 'The heaviest bony fish in the world.'],
     whale: ['Humpback whale', 'Returns only to the cleanest waters.'],
+    seahorse: ['Seahorses', 'Hold onto corals with their tails; dads carry the babies.'],
+    moray: ['Moray eels', 'Hide in reef crevices — hands off, they bite!'],
+    shark: ['Reef sharks', 'Shy hunters that keep the reef healthy.'],
+    manta: ['Manta ray', 'The largest ray, up to 7 m across. Visits only clear water.'],
   },
 };
 
