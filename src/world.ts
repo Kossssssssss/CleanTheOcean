@@ -52,6 +52,14 @@ const TERRAIN: Record<RegionId, (x: number, z: number) => number> = {
     h += bump * (z < 45 ? 1 : z < 100 ? 1.8 : 0.7) + valueNoise(x * 0.2 + 3, z * 0.2 + 9) * 0.35;
     return h;
   },
+  // Скелястий берег → ламінарієвий ліс → кам'яні гряди → холодна глибина
+  kelp(x, z) {
+    let h = z < 0 ? -3.5 - z * 0.6 : -3.5 - z * 0.14;
+    const ridge = 1 - Math.abs(valueNoise(x * 0.05 + 21, z * 0.045 - 7));
+    h += ridge * ridge * (1.2 + smoothstep(60, 110, z) * 3) - 1;
+    h += valueNoise(x * 0.25 + 5, z * 0.25 - 2) * 0.45;
+    return h;
+  },
 };
 
 function smoothstep(a: number, b: number, x: number): number {
@@ -174,6 +182,16 @@ const PALETTES: Record<RegionId, Palette> = {
     fogDeep: 0x05284a,
     deepAt: 32,
   },
+  kelp: {
+    sand: 0x9a9282,
+    deepSand: 0x34444c,
+    algae: 0x5e7a34,
+    dirtyTint: 0x8a8c78,
+    fogDirty: 0x3c5446,
+    fogClean: 0x2f8a8c,
+    fogDeep: 0x061c26,
+    deepAt: 30,
+  },
 };
 
 const WHITE = new THREE.Color(0xffffff);
@@ -257,7 +275,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const rockMat = modelMaterial();
   const d = new THREE.Object3D();
   for (const name of ['rock_a', 'rock_b']) {
-    const count = 45;
+    const count = REGION.rocks ?? 45;
     const rocks = new THREE.InstancedMesh(model(name), rockMat, count);
     for (let i = 0; i < count; i++) {
       const x = (rand() * 2 - 1) * (WORLD.halfWidth - 2);

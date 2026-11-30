@@ -29,7 +29,9 @@ export function cleanlinessAt(z: number, bands: number[]): number {
 
 // ---------- спорядження ----------
 
-export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet';
+const SUIT_MAX = 4;
+
+export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -40,10 +42,12 @@ export interface UpgradeDef {
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10] },
-  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10] },
-  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8] },
-  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8] },
+  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12] },
+  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12] },
+  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8, 9] },
+  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8, 9] },
+  // Гідрокостюм з'являється в магазині, коли гравець дістався холодного моря
+  { id: 'suit', baseCost: 60, growth: 1.6, maxLevel: [0, 0, SUIT_MAX] },
 ];
 
 /** Найвищий доступний рівень спорядження; `tier` — індекс найдальшого регіону, де вже був гравець. */
@@ -66,9 +70,9 @@ export function statsFor(l: Levels) {
   };
 }
 
-/** Витрата кисню зростає з глибиною. */
-export function oxygenDrain(depth: number): number {
-  return 1 + depth / 40;
+/** Витрата кисню зростає з глибиною, а в холодній воді — ще й без гідрокостюма. */
+export function oxygenDrain(depth: number, suit = 0): number {
+  return (1 + depth / 40) * (1 + REGION.cold * (1 - Math.min(1, suit / SUIT_MAX)));
 }
 
 // ---------- збирання рукою і автосітка за рекламу ----------
@@ -97,7 +101,8 @@ export interface AnchorDef {
 
 // ---------- сітки-примари з тваринами ----------
 
-export type Animal = 'turtle' | 'dolphin';
+/** turtle і dolphin стають помічниками; решта — просто врятовані види. */
+export type Animal = 'turtle' | 'dolphin' | 'seal';
 
 export interface NetDef {
   x: number;
@@ -129,9 +134,12 @@ export type SpeciesId =
   | 'seahorse'
   | 'moray'
   | 'shark'
-  | 'manta';
+  | 'manta'
+  | 'urchin'
+  | 'otter'
+  | 'seal';
 
-export type Behavior = 'school' | 'wander' | 'floor' | 'glide' | 'giant';
+export type Behavior = 'school' | 'wander' | 'floor' | 'still' | 'glide' | 'giant';
 
 export interface SpeciesDef {
   id: SpeciesId;
@@ -183,11 +191,25 @@ const REEF_SPECIES: SpeciesDef[] = [
   { id: 'manta', band: 3, at: 0.9, color: 0x1f2a33, look: { model: 'manta', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 5 } },
 ];
 
+const KELP_SPECIES: SpeciesDef[] = [
+  { id: 'sardine', band: 0, at: 0.15, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 36, groups: 3, scale: 0.5, height: 2.5 } },
+  { id: 'urchin', band: 0, at: 0.3, color: 0x6b2a7a, look: { model: 'urchin', behavior: 'still', count: 14, groups: 14, scale: 0.6, height: 0 } },
+  { id: 'crab', band: 0, at: 0.55, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 8, groups: 8, scale: 0.42, height: 0 } },
+  { id: 'tuna', band: 1, at: 0.25, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 4 } },
+  { id: 'otter', band: 1, at: 0.6, color: 0x6b4a2e, look: { model: 'otter', behavior: 'wander', count: 4, groups: 2, scale: 1, height: 30 } },
+  { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 4, groups: 4, scale: 1.3, height: 1.2 } },
+  { id: 'seal', band: 2, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
+  { id: 'sunfish', band: 2, at: 0.6, color: 0xb8b3a6, look: { model: 'sunfish', behavior: 'wander', count: 3, groups: 3, scale: 1, height: 3 } },
+  { id: 'lantern', band: 3, at: 0.25, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 24, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+  { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
+];
+
 // ---------- регіони ----------
 // Кожне море — окрема мапа зі своїм рельєфом (world.ts), сміттям, якорями, сітками й видами.
 // Монети, спорядження й знайдені види — спільні; решта прогресу зберігається окремо для кожного регіону.
 
-export type RegionId = 'bay' | 'reef';
+export type RegionId = 'bay' | 'reef' | 'kelp';
 
 /** Яке сміття трапляється в регіоні: модель (див. trash.ts), частота, з якої відстані від берега. */
 export interface TrashSpawn {
@@ -206,8 +228,12 @@ export interface RegionDef {
   trash: TrashSpawn[];
   /** Множник цін сміття й нагород. */
   valueMul: number;
-  /** Скільки скупчень коралів, ламінарії й морської трави. */
-  flora: { corals: number; kelp: number; seagrass: number };
+  /** Скільки скупчень коралів, рослин ламінарії й морської трави; kelpMax — найвища ламінарія, м. */
+  flora: { corals: number; kelp: number; seagrass: number; kelpMax?: number; kelpFrom?: number };
+  /** Скільки каменів кожного з двох видів. */
+  rocks?: number;
+  /** Холод: на скільки швидше тратиться кисень без гідрокостюма (0 — тепла вода). */
+  cold: number;
   /** Скільки медуз у кожному поясі: у брудній воді вони розмножуються. */
   jellies: number[];
   anchors: AnchorDef[];
@@ -234,6 +260,7 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     ],
     valueMul: 1,
     flora: { corals: 42, kelp: 70, seagrass: 260 },
+    cold: 0,
     jellies: [0, 4, 6, 6],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
@@ -270,6 +297,7 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     ],
     valueMul: 2,
     flora: { corals: 110, kelp: 0, seagrass: 160 },
+    cold: 0,
     jellies: [2, 4, 6, 8],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
@@ -284,6 +312,43 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     ],
     species: REEF_SPECIES,
     unlock: { region: 'bay', clean: 0.8 },
+  },
+  // Холодне море: скелястий берег → ламінарієвий ліс → кам'яні гряди → холодна глибина
+  kelp: {
+    id: 'kelp',
+    seed: 4242,
+    halfWidth: 38,
+    maxZ: 180,
+    trashCount: 280,
+    trash: [
+      { model: 'trash_bottle', weight: 3, minZ: 0 },
+      { model: 'trash_can', weight: 3, minZ: 0 },
+      { model: 'trash_bag', weight: 3, minZ: 0 },
+      { model: 'trash_rings', weight: 2, minZ: 0 },
+      { model: 'trash_line', weight: 2.5, minZ: 0 },
+      { model: 'trash_buoy', weight: 3, minZ: 0 },
+      { model: 'trash_crate', weight: 2, minZ: 30 },
+      { model: 'trash_tire', weight: 1.5, minZ: 40 },
+      { model: 'trash_barrel', weight: 1.2, minZ: 90 },
+    ],
+    valueMul: 3,
+    flora: { corals: 12, kelp: 520, seagrass: 60, kelpMax: 14, kelpFrom: 20 },
+    rocks: 80,
+    cold: 0.6,
+    jellies: [2, 4, 6, 6],
+    anchors: [
+      { z: 0, cost: 0, needBand: -1, needClean: 0 },
+      { z: 45, cost: 250, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 600, needBand: 1, needClean: 0.5 },
+      { z: 136, cost: 1000, needBand: 2, needClean: 0.5 },
+    ],
+    nets: [
+      { x: -10, z: 58, animal: 'turtle' },
+      { x: 12, z: 104, animal: 'seal' },
+      { x: -8, z: 150, animal: 'seal' },
+    ],
+    species: KELP_SPECIES,
+    unlock: { region: 'reef', clean: 0.8 },
   },
 };
 

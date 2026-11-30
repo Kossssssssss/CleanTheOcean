@@ -2,10 +2,11 @@ import type { SpeciesId, UpgradeId } from './config';
 
 const uk = {
   title: 'Clean the Ocean',
-  regions: { bay: 'Бухта', reef: 'Кораловий риф' },
+  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс' },
   zones: {
     bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
     reef: ['Лагуна', 'Кораловий сад', 'Рифова стіна', 'Синя прірва'],
+    kelp: ['Скелястий берег', 'Ламінарієвий ліс', 'Кам’яні гряди', 'Холодна глибина'],
   },
   zoneClean: '{zone} · чисто {pct}%',
   depth: '{n} м',
@@ -43,6 +44,7 @@ const uk = {
     cargo: ['Мішок', '+3 місця'],
     speed: ['Ласти', '+12% швидкості'],
     magnet: ['Автосітка', '+0.5 м радіусу'],
+    suit: ['Гідрокостюм', 'Менше холоду: кисень довше'],
   } as Record<UpgradeId, [string, string]>,
   max: 'MAX',
   cleanerDesc: 'Шукають дрібне сміття і несуть тобі',
@@ -66,7 +68,9 @@ const uk = {
   regionClean: 'Чисто {pct}%',
   regionNew: 'Ще не досліджено',
   regionOpened: 'Відкрито нове море: {region}! Вкладка «Карта» 🗺',
-  regionWelcome: '{region}! Тут сміття вдвічі дорожче 💰',
+  regionWelcome: '{region}! Сміття тут дорожче: ×{mul} 💰',
+  coldHint: 'Вода крижана — кисень тратиться швидше. Купи гідрокостюм 🥶',
+  rescuedSeal: 'Тюленя врятовано! 🦭',
   winText: 'Сміття: {n} · Види: {s}/{t} · Час: {time}',
   winGo: 'Плавати далі',
   species: {
@@ -87,6 +91,9 @@ const uk = {
     moray: ['Мурени', 'Ховаються в щілинах рифу — не чіпай, кусаються!'],
     shark: ['Рифові акули', 'Сором’язливі мисливці, що бережуть риф здоровим.'],
     manta: ['Манта', 'Найбільший скат: крила до 7 метрів. Пливе лише в чисту воду.'],
+    urchin: ['Морські їжаки', 'Їдять ламінарію; видри тримають їх під контролем.'],
+    otter: ['Морські видри', 'Сплять на спині, тримаючись лапками, щоб не віднесло.'],
+    seal: ['Тюлені', 'Часто заплутуються в загублених сітках.'],
   } as Record<SpeciesId, [string, string]>,
 };
 
@@ -94,10 +101,11 @@ type Dict = typeof uk;
 
 const en: Dict = {
   title: 'Clean the Ocean',
-  regions: { bay: 'The Bay', reef: 'Coral Reef' },
+  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest' },
   zones: {
     bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
     reef: ['Lagoon', 'Coral Garden', 'Reef Wall', 'Blue Drop-off'],
+    kelp: ['Rocky Shore', 'Kelp Forest', 'Boulder Ridges', 'Cold Deep'],
   },
   zoneClean: '{zone} · {pct}% clean',
   depth: '{n} m',
@@ -135,6 +143,7 @@ const en: Dict = {
     cargo: ['Bag', '+3 slots'],
     speed: ['Fins', '+12% speed'],
     magnet: ['Auto-net', '+0.5 m reach'],
+    suit: ['Wetsuit', 'Less cold: air lasts longer'],
   },
   max: 'MAX',
   cleanerDesc: 'Find small trash and bring it to you',
@@ -158,7 +167,9 @@ const en: Dict = {
   regionClean: '{pct}% clean',
   regionNew: 'Unexplored',
   regionOpened: 'New sea unlocked: {region}! See the Map tab 🗺',
-  regionWelcome: '{region}! Trash is worth twice as much here 💰',
+  regionWelcome: '{region}! Trash is worth more here: ×{mul} 💰',
+  coldHint: 'The water is freezing — air runs out faster. Buy a wetsuit 🥶',
+  rescuedSeal: 'Seal rescued! 🦭',
   winText: 'Trash: {n} · Species: {s}/{t} · Time: {time}',
   winGo: 'Keep swimming',
   species: {
@@ -179,6 +190,9 @@ const en: Dict = {
     moray: ['Moray eels', 'Hide in reef crevices — hands off, they bite!'],
     shark: ['Reef sharks', 'Shy hunters that keep the reef healthy.'],
     manta: ['Manta ray', 'The largest ray, up to 7 m across. Visits only clear water.'],
+    urchin: ['Sea urchins', 'They graze on kelp; otters keep them in check.'],
+    otter: ['Sea otters', 'Sleep on their backs, holding paws so they don’t drift apart.'],
+    seal: ['Seals', 'Often get tangled in lost fishing nets.'],
   },
 };
 

@@ -35,6 +35,12 @@ export class Nets {
     const netMat = modelMaterial({ caustics: true }, { side: THREE.DoubleSide });
     const turtleMat = modelMaterial({ caustics: true, swim: 'flap', amp: 0.25, freq: 6, len: 0.5, x0: 0.4 });
     const dolphinMat = modelMaterial({ caustics: true, swim: 'body', amp: 0.2, freq: 7, len: 1.35 });
+    const sealMat = modelMaterial({ caustics: true, swim: 'body', amp: 0.18, freq: 6, len: 0.9 });
+    const LOOK = {
+      turtle: { model: 'turtle', mat: turtleMat, scale: 1 },
+      dolphin: { model: 'dolphin', mat: dolphinMat, scale: 0.9 },
+      seal: { model: 'seal', mat: sealMat, scale: 1 },
+    };
     const markerMat = new THREE.SpriteMaterial({ map: markerTexture(), fog: false, depthTest: false, transparent: true });
 
     NETS.forEach((def, i) => {
@@ -43,11 +49,11 @@ export class Nets {
       group.position.set(def.x, floorY - 0.1, def.z);
       group.rotation.y = Math.PI + (i % 2 ? 0.3 : -0.3);
       const net = new THREE.Mesh(model('ghost_net'), netMat);
-      const turtle = def.animal === 'turtle';
-      const animal = new THREE.Mesh(model(turtle ? 'turtle' : 'dolphin'), turtle ? turtleMat : dolphinMat);
+      const look = LOOK[def.animal];
+      const animal = new THREE.Mesh(model(look.model), look.mat);
       animal.position.set(0, 1.2, 0.45);
       animal.rotation.order = 'YXZ';
-      animal.scale.setScalar(turtle ? 1 : 0.9);
+      animal.scale.setScalar(look.scale);
       const marker = new THREE.Sprite(markerMat.clone());
       marker.position.set(0, 4.3, 0);
       marker.scale.setScalar(1.5);

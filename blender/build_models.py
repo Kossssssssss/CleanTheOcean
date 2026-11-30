@@ -1379,6 +1379,88 @@ def build_manta():
     tube(6, 0.03, 0.004, 0.7, 3).rot("X", -math.pi / 2).move(0, 0.78, 0).color(dark).obj("manta_tail", r, True)
 
 
+# ---------------------------------------------------------------- ламінарієвий ліс: тварини
+
+def build_otter():
+    """Морська видра: лежить на спині (черево вгору, +Z), лапки на грудях, морда на −Y."""
+    r = root("otter")
+    L = 1.1
+    pw = lambda t: curve([(0, 0.0), (0.08, 0.1), (0.2, 0.15), (0.5, 0.19), (0.8, 0.15), (1.0, 0.05)], t)
+    pt = lambda t: curve([(0, 0.0), (0.1, 0.09), (0.5, 0.15), (0.85, 0.1), (1.0, 0.03)], t)
+    pb = lambda t: curve([(0, 0.0), (0.1, 0.08), (0.5, 0.13), (0.85, 0.08), (1.0, 0.03)], t)
+    b = body(pw, pt, pb, L, 16, 14)
+    b.color(countershade(L, 0, pt, pb, M(0x8a6a48, 0.8), M(0x6b4a2e, 0.8), M(0x5a3c24, 0.8), 0.2, -0.3)).obj("otter_body", r, True)
+    face, dark = M(0xcbb89c, 0.8), M(0x2a1c12, 0.4)
+    sphere(14, 9, 0.5).scale(0.28, 0.28, 0.24).move(0, -0.62, 0.05).color(lambda f: face if center(f).z > 0.02 else M(0x6b4a2e, 0.8)) \
+        .obj("otter_head", r, True)
+    sphere(8, 5, 0.035).color(dark).move(0, -0.75, 0.12).obj("otter_nose", r, True)
+    for side in (-1, 1):
+        eye(r, side * 0.06, -0.66, 0.15, 0.022, 0x1a120c, f"otter_eye{side}")
+        sphere(6, 4, 0.03).color(M(0x5a3c24, 0.8)).move(side * 0.11, -0.56, 0.1).obj("otter_ear", r, True)
+        sphere(8, 5, 0.045).color(M(0x4a3220, 0.8)).move(side * 0.06, -0.38, 0.17).obj("otter_paw", r, True)
+        poly([(0, 0), (0.05, 0.02), (0.07, 0.16), (-0.02, 0.15)], "xy", 0, 0.015).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .move(side * 0.08, 0.5, 0.04).color(M(0x4a3220, 0.8)).obj("otter_foot", r)
+    box(0.09, 0.32, 0.04).move(0, 0.68, 0.0).color(M(0x5a3c24, 0.8)).obj("otter_tail", r, True)
+
+
+def build_seal():
+    """Тюлень: сірий у темних цятках, великі очі, задні ласти назад."""
+    r = root("seal")
+    L = 1.6
+    pw = lambda t: curve([(0, 0.0), (0.04, 0.06), (0.12, 0.13), (0.18, 0.12), (0.4, 0.21), (0.7, 0.17), (0.9, 0.08), (1.0, 0.03)], t)
+    pt = lambda t: curve([(0, 0.0), (0.04, 0.06), (0.12, 0.13), (0.18, 0.12), (0.4, 0.2), (0.7, 0.16), (0.9, 0.07), (1.0, 0.03)], t)
+    pb = lambda t: curve([(0, 0.0), (0.04, 0.05), (0.12, 0.11), (0.18, 0.11), (0.4, 0.2), (0.7, 0.15), (0.9, 0.07), (1.0, 0.03)], t)
+    b = body(pw, pt, pb, L, 18, 16)
+    b.color(countershade(L, 0, pt, pb, M(0x5c636b, 0.4), M(0x7a7f86, 0.4), M(0xb9bcbf, 0.45), 0.25, -0.3,
+                         spots(0.15, M(0x3a3f45, 0.4), 41))).obj("seal_body", r, True, 1)
+    fl = M(0x4a5058, 0.45)
+    sphere(8, 5, 0.025).color(M(0x111111, 0.3)).move(0, -0.81, 0.0).obj("seal_nose", r, True)
+    for side in (-1, 1):
+        eye(r, side * 0.075, -0.67, 0.06, 0.03, 0x111111, f"seal_eye{side}")
+        poly([(0, 0), (0.14, 0.06), (0.16, 0.14), (0.03, 0.08)], "xy", 0, 0.02).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .rot("Y", side * 0.5).move(side * 0.17, -0.3, -0.12).color(fl).obj("seal_fore", r)
+        poly([(0, 0), (0.06, 0.02), (0.12, 0.26), (0.0, 0.24)], "xy", 0, 0.02).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .move(side * 0.02, 0.74, 0.0).color(fl).obj("seal_hind", r)
+
+
+def build_urchin():
+    """Морський їжак: приплюснута куля з голками."""
+    r = root("urchin")
+    sphere(14, 8, 0.3).scale(1, 1, 0.7).move(0, 0, 0.12).color(M(0x4b1a5a, 0.6)).obj("urchin_body", r, True)
+    rr = random.Random(51)
+    spine = [M(0x6b2a7a, 0.5), M(0x3a1046, 0.5)]
+    for i in range(46):
+        # Рівномірно по верхній півсфері (спіраль Фібоначчі)
+        k = (i + 0.5) / 46
+        ph = math.acos(1 - k)
+        th = i * 2.39996
+        n = Vector((math.sin(ph) * math.cos(th), math.sin(ph) * math.sin(th), math.cos(ph)))
+        p0 = Vector((n.x * 0.29, n.y * 0.29, n.z * 0.2 + 0.12))
+        p1 = p0 + n * (0.2 + rr.random() * 0.08)
+        limb(tuple(p0), tuple(p1), 0.013, 0.002, 4).color(spine[i % 2]).obj(f"urchin_spine{i}", r)
+
+
+# ---------------------------------------------------------------- ламінарієвий ліс: сміття
+
+def build_kelp_trash():
+    # Рибальський поплавок-буй із мотузкою
+    r = root("trash_buoy")
+    sphere(14, 9, 0.18).scale(1, 1, 1.15).color(lambda f: M(0xf5f5f5, 0.4) if abs(center(f).z) < 0.04 else M(0xff6a1a, 0.4)) \
+        .obj("buoy", r, True)
+    torus(0.05, 0.01, 10, 4).rot("X", math.pi / 2).move(0, 0, 0.22).color(M(0xd8c690, 0.8)).obj("buoy_loop", r)
+    limb((0, 0, 0.26), (0.18, 0.06, 0.12), 0.01, 0.01, 5).color(M(0xd8c690, 0.8)).obj("buoy_rope", r)
+
+    # Пластиковий ящик для риби
+    r = root("trash_crate")
+    blue, dark = M(0x2e86de, 0.5), M(0x1b4f86, 0.6)
+    box(0.6, 0.4, 0.02).move(0, 0, 0.01).color(blue).obj("crate_base", r)
+    for sx, sy, w, d in ((0, 0.19, 0.6, 0.02), (0, -0.19, 0.6, 0.02), (0.29, 0, 0.02, 0.4), (-0.29, 0, 0.02, 0.4)):
+        box(w, d, 0.2).move(sx, sy, 0.1).color(blue).obj("crate_wall", r)
+        for z in (0.07, 0.13):  # прорізи-ручки
+            box(w * 0.6 if w > d else 0.024, d * 0.6 if d > w else 0.024, 0.025).move(sx * 1.02, sy * 1.02, z) \
+                .color(dark).obj("crate_slot", r)
+
+
 # ---------------------------------------------------------------- кораловий риф: сміття
 
 def build_reef_trash():
@@ -1437,11 +1519,15 @@ build_moray()
 build_seahorse()
 build_reef_shark()
 build_manta()
+build_otter()
+build_seal()
+build_urchin()
 build_diver()
 build_bags()
 build_boat()
 build_trash()
 build_reef_trash()
+build_kelp_trash()
 build_flora()
 build_props()
 build_station()

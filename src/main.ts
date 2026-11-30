@@ -152,13 +152,15 @@ function start(): void {
     S.regions[id]?.rescued.forEach((r, i) => {
       if (!r) return;
       const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
-      if (REGIONS[id].nets[i].animal === 'turtle') helpers.addTurtle(p);
-      else helpers.addDolphin(p);
+      const a = REGIONS[id].nets[i].animal;
+      if (a === 'turtle') helpers.addTurtle(p);
+      else if (a === 'dolphin') helpers.addDolphin(p);
     });
   }
   diver.place(0, ANCHORS[RS.anchor].z + 2.5);
   helpers.setCleaners(S.cleaners, diver.pos);
-  if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id] }), 4.5, 'good');
+  if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id], mul: REGION.valueMul }), 4.5, 'good');
+  if (firstVisit && REGION.cold > 0) hud.toast(L.coldHint, 6, 'warn');
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
@@ -216,7 +218,8 @@ function start(): void {
   // ---------- магазин ----------
   hud.shopCards = (tab: ShopTab): Card[] => {
     if (tab === 'gear') {
-      return UPGRADES.map((u): Card => {
+      // Спорядження, яке ще не відкрилось (гідрокостюм до холодного моря), не показуємо
+      return UPGRADES.filter((u) => S.levels[u.id] > 0 || gearCap(u, gearTier()) > 0).map((u): Card => {
         const lvl = S.levels[u.id];
         const cap = Math.max(lvl, gearCap(u, gearTier()));
         const max = lvl >= cap;
@@ -549,10 +552,10 @@ function start(): void {
     if (animal === 'turtle') {
       helpers.addTurtle(p);
       hud.toast(L.rescuedTurtle, 4, 'good');
-    } else {
+    } else if (animal === 'dolphin') {
       helpers.addDolphin(p);
       hud.toast(L.rescuedDolphin, 4, 'good');
-    }
+    } else hud.toast(L.rescuedSeal, 4, 'good');
     discover(SPECIES.find((s) => s.id === animal)!);
     audio.play('rescue');
     platform.happytime();
@@ -886,7 +889,7 @@ function start(): void {
       lowWarned = false;
       deliverCargo();
     } else if (live && !towing) {
-      oxygen -= dt * oxygenDrain(depth);
+      oxygen -= dt * oxygenDrain(depth, S.levels.suit);
       if (oxygen < stats.oxygen * 0.25 && !lowWarned) {
         lowWarned = true;
         hud.toast(L.lowO2, 2.2, 'warn');

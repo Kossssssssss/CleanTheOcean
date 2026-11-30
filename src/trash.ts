@@ -22,6 +22,8 @@ const STATS: Record<string, TrashStats> = {
   trash_flipflop: { slots: 1, value: 1, float: 0.6 },
   trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
   trash_line: { slots: 1, value: 2, float: 0.5 },
+  trash_buoy: { slots: 1, value: 2, float: 0.9 },
+  trash_crate: { slots: 2, value: 4, float: 0 },
 };
 
 type TrashKind = TrashSpawn & TrashStats;

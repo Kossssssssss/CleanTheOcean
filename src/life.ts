@@ -25,6 +25,9 @@ const SWIM: Record<string, PatchOpts> = {
   seahorse: { swim: 'jelly', amp: 0.06 },
   shark: { swim: 'fish', amp: 0.1, freq: 3.2, len: 1.1 },
   manta: { swim: 'flap', amp: 0.35, freq: 1.3, len: 1.6, x0: 0.35 },
+  otter: { swim: 'body', amp: 0.04, freq: 1.6, len: 0.6 },
+  seal: { swim: 'fish', amp: 0.1, freq: 3, len: 0.8 },
+  urchin: {},
 };
 
 interface Plant {
@@ -174,6 +177,12 @@ export class Life {
           w = 0.3 + rand() * 0.15;
           hy = 0.3;
           break;
+        case 'still':
+          rx = 0.05;
+          rz = 0;
+          w = 0.1;
+          hy = 0;
+          break;
         case 'floor':
           rx = 1.5 + rand();
           rz = 0;
@@ -226,7 +235,7 @@ export class Life {
     const d = this.d;
     d.rotation.set(0, 0, 0);
     const kinds = [
-      { name: 'kelp', count: REGION.flora.kelp, sway: { swim: 'sway', amp: 0.08, freq: 0.9, len: 1 }, zMin: BAND_LEN * 0.8, zMax: WORLD.maxZ, cluster: 5 },
+      { name: 'kelp', count: REGION.flora.kelp, sway: { swim: 'sway', amp: 0.08, freq: 0.9, len: 1 }, zMin: REGION.flora.kelpFrom ?? BAND_LEN * 0.8, zMax: WORLD.maxZ, cluster: 5 },
       { name: 'seagrass', count: REGION.flora.seagrass, sway: { swim: 'sway', amp: 0.12, freq: 1.4, len: 0.6 }, zMin: 3, zMax: BAND_LEN * 1.4, cluster: 12 },
     ] as const;
     for (const k of kinds) {
@@ -247,7 +256,7 @@ export class Life {
         const z = cz + (rand() - 0.5) * (k.name === 'kelp' ? 6 : 4);
         const floor = heightAt(x, z);
         let s: number;
-        if (k.name === 'kelp') s = Math.min(3 + rand() * 4, -floor - 1.5);
+        if (k.name === 'kelp') s = Math.min(3 + rand() * ((REGION.flora.kelpMax ?? 7) - 3), -floor - 1.5);
         else s = 1 + rand() * 0.8;
         d.position.set(x, floor - 0.05, z);
         d.rotation.set(0, rand() * 6.28, 0);
@@ -325,13 +334,13 @@ export class Life {
       const pos = a.pos;
       let roll = 0;
       let pitch = 0;
-      if (L.behavior === 'floor') {
+      if (L.behavior === 'floor' || L.behavior === 'still') {
         // Краб бігає боком уздовж своєї осі, не розвертаючись
         const s = Math.sin(tt * p.w * 2.2 + p.ph) * p.rx;
         pos.set(p.cx + Math.cos(a.ph) * (s + a.ox), 0, p.cz - Math.sin(a.ph) * (s + a.ox) + a.oz);
         pos.y = heightAt(pos.x, pos.z) + 0.02;
         a.yaw = a.ph;
-        roll = Math.sin(t * 14 + a.ph) * 0.06;
+        roll = L.behavior === 'floor' ? Math.sin(t * 14 + a.ph) * 0.06 : 0;
       } else {
         const ang = tt * p.w + p.ph;
         pos.x = p.cx + Math.sin(ang) * p.rx + a.ox + Math.sin(t * 0.9 + a.ph) * 0.25;
