@@ -109,7 +109,7 @@ function start(): void {
   const bubbles = new Bubbles(scene);
   const salvage = new Salvage(scene, trash, bubbles);
   const input = new Input(renderer.domElement, app);
-  input.setLabels(L.padMove, L.padLook);
+  input.setLabel(L.padMove);
   const hud = new Hud(app);
 
   // Стрілка-підказка над водолазом

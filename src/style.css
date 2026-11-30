@@ -142,35 +142,13 @@ canvas {
     opacity: 0.6;
   }
 }
-/* Телефон: джойстик зліва і кружок камери справа видно завжди (src/input.ts) */
+/* Телефон: джойстик зліва видно завжди (src/input.ts) */
 .joy-base.home {
   display: block;
   opacity: 0.75;
   transition: opacity 0.15s;
 }
 .joy-base.home.on {
-  opacity: 1;
-}
-.look-pad {
-  position: fixed;
-  width: 110px;
-  height: 110px;
-  margin: -55px 0 0 -55px;
-  border-radius: 50%;
-  border: 2px dashed rgba(255, 255, 255, 0.4);
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 26px;
-  pointer-events: none;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.55;
-  transition: opacity 0.15s;
-}
-.look-pad.home {
-  display: flex;
-}
-.look-pad.on {
   opacity: 1;
 }
 .pad-label {
@@ -667,14 +645,10 @@ button.icon {
   bottom: 150px;
 }
 
-/* Телефон: середину лівого/правого краю займають джойстик і кружок камери — кнопки автосітки й дельфіна вгору */
+/* Телефон: середину лівого краю займає джойстик — кнопка автосітки вгору */
 @media (pointer: coarse) {
   .adnet {
     top: 84px;
-    bottom: auto;
-  }
-  .tow {
-    top: 64px;
     bottom: auto;
   }
 }
