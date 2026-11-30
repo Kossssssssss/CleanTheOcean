@@ -39,6 +39,7 @@ import { Hud, type Card, type ShopTab } from './hud';
 import { loadModels } from './assets';
 import { WATER, setWaterQuality } from './water';
 import { Bubbles } from './bubbles';
+import { updateView, view } from './view';
 
 document.documentElement.lang = lang;
 document.title = L.title;
@@ -62,16 +63,17 @@ function start(): void {
   const app = document.getElementById('app')!;
   const isTouch = matchMedia('(pointer: coarse)').matches;
   setWaterQuality(isTouch);
+  updateView(app);
 
   const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.5 : 2));
-  renderer.setSize(innerWidth, innerHeight);
+  renderer.setSize(view.w, view.h);
   app.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x41604a, 0.05);
   scene.background = new THREE.Color(0x41604a);
-  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 170);
+  const camera = new THREE.PerspectiveCamera(60, view.w / view.h, 0.1, 170);
 
   // Порядок створення важливий: від нього залежить seed і, отже, id сміття у збереженнях
   const rand = mulberry32(1337);
@@ -514,11 +516,12 @@ function start(): void {
   placeCamera(-1);
 
   function resize(): void {
-    camera.aspect = innerWidth / innerHeight;
+    updateView(app);
+    camera.aspect = view.w / view.h;
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-    trash.setViewport(innerHeight * renderer.getPixelRatio(), camera.fov);
-    bubbles.setViewport(innerHeight * renderer.getPixelRatio(), camera.fov);
+    renderer.setSize(view.w, view.h);
+    trash.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
+    bubbles.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
   }
   addEventListener('resize', resize);
   resize();
@@ -594,7 +597,7 @@ function start(): void {
 
   /** Найближче до точки екрана сміття (з запасом, щоб легко влучати пальцем). */
   function pick(x: number, y: number): TrashItem | null {
-    const focal = innerHeight / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    const focal = view.h / (2 * Math.tan((camera.fov * Math.PI) / 360));
     let best: TrashItem | null = null;
     let bestScore = Infinity;
     for (const it of trash.items) {
@@ -603,8 +606,8 @@ function start(): void {
       if (dist > 34) continue;
       proj.copy(it.pos).project(camera);
       if (proj.z > 1 || proj.z < -1) continue;
-      const sx = ((proj.x + 1) / 2) * innerWidth;
-      const sy = ((1 - proj.y) / 2) * innerHeight;
+      const sx = ((proj.x + 1) / 2) * view.w;
+      const sy = ((1 - proj.y) / 2) * view.h;
       const tol = Math.max(isTouch ? 44 : 30, (0.6 * focal) / dist);
       const d = Math.hypot(sx - x, sy - y);
       if (d > tol) continue;
@@ -945,7 +948,7 @@ function start(): void {
         /** Клацнути по предмету так, як це зробив би гравець. */
         tapItem(it: TrashItem) {
           proj.copy(it.pos).project(camera);
-          input.onTap(((proj.x + 1) / 2) * innerWidth, ((1 - proj.y) / 2) * innerHeight);
+          input.onTap(((proj.x + 1) / 2) * view.w, ((1 - proj.y) / 2) * view.h);
         },
         grabNearest,
         /** Зібрати все сміття поясу (для перевірки прогресії). */

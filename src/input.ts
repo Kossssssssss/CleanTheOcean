@@ -1,3 +1,5 @@
+import { toView } from './view';
+
 const RADIUS = 60;
 
 /** Плаваючий джойстик (палець або миша) + WASD/стрілки. */
@@ -45,37 +47,40 @@ export class Input {
       },
       { passive: false },
     );
+    // Усі координати — у системі гри (на повернутому екрані телефона вони не збігаються з clientX/Y)
     target.addEventListener('pointerdown', (e) => {
+      const p = toView(e.clientX, e.clientY);
       // Права кнопка миші або другий палець — огляд (поворот камери)
       if ((e.pointerType === 'mouse' && e.button === 2) || (this.pointerId !== null && this.lookId === null)) {
         this.lookId = e.pointerId;
-        this.lookX = e.clientX;
+        this.lookX = p.x;
         target.setPointerCapture(e.pointerId);
         return;
       }
       if (this.pointerId !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
       this.pointerId = e.pointerId;
-      this.ox = this.downX = e.clientX;
-      this.oy = this.downY = e.clientY;
+      this.ox = this.downX = p.x;
+      this.oy = this.downY = p.y;
       this.downT = performance.now();
       this.moved = false;
-      this.base.style.left = `${e.clientX}px`;
-      this.base.style.top = `${e.clientY}px`;
+      this.base.style.left = `${p.x}px`;
+      this.base.style.top = `${p.y}px`;
       this.base.classList.add('on');
       this.knob.style.transform = 'translate(-50%, -50%)';
       target.setPointerCapture(e.pointerId);
     });
     target.addEventListener('pointermove', (e) => {
+      const p = toView(e.clientX, e.clientY);
       if (e.pointerId === this.lookId) {
-        this.lookDX += e.clientX - this.lookX;
-        this.lookX = e.clientX;
+        this.lookDX += p.x - this.lookX;
+        this.lookX = p.x;
         return;
       }
-      if (this.pointerId === null && e.pointerType === 'mouse') this.onHover(e.clientX, e.clientY);
+      if (this.pointerId === null && e.pointerType === 'mouse') this.onHover(p.x, p.y);
       if (e.pointerId !== this.pointerId) return;
-      if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 12) this.moved = true;
-      let dx = e.clientX - this.ox;
-      let dy = e.clientY - this.oy;
+      if (Math.hypot(p.x - this.downX, p.y - this.downY) > 12) this.moved = true;
+      let dx = p.x - this.ox;
+      let dy = p.y - this.oy;
       const len = Math.hypot(dx, dy);
       if (len > RADIUS) {
         dx = (dx / len) * RADIUS;
@@ -91,7 +96,10 @@ export class Input {
         return;
       }
       if (e.pointerId !== this.pointerId) return;
-      if (e.type === 'pointerup' && !this.moved && performance.now() - this.downT < 400) this.onTap(e.clientX, e.clientY);
+      if (e.type === 'pointerup' && !this.moved && performance.now() - this.downT < 400) {
+        const p = toView(e.clientX, e.clientY);
+        this.onTap(p.x, p.y);
+      }
       this.pointerId = null;
       this.jx = this.jy = 0;
       this.base.classList.remove('on');
