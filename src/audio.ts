@@ -1,6 +1,6 @@
 // Процедурні звуки на WebAudio — без файлів.
 
-export type Sfx = 'pickup' | 'deliver' | 'coin' | 'buy' | 'deny' | 'click' | 'sting' | 'rescue' | 'discover' | 'faint' | 'suck' | 'bloom';
+export type Sfx = 'pickup' | 'deliver' | 'coin' | 'buy' | 'deny' | 'click' | 'sting' | 'rescue' | 'discover' | 'faint' | 'suck' | 'bloom' | 'step';
 
 interface ToneOpts {
   type?: OscillatorType;
@@ -89,6 +89,10 @@ class Audio {
         // Віха чистоти: м'який висхідний перебір і шелест хвилі
         [392, 523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.9, { vol: 0.05, delay: 0.15 + i * 0.08 }));
         this.sweep(1.4, 0.05, 300, 1400);
+        break;
+      case 'step':
+        // Крок туторіалу виконано: тихий двонотний дзвіночок
+        [880, 1319].forEach((f, i) => this.tone(f, 0.18, { vol: 0.05, delay: i * 0.08 }));
         break;
       case 'faint':
         this.tone(440, 1.1, { vol: 0.1, to: 110 });

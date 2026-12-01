@@ -36,6 +36,8 @@ export interface HelperCtx {
   /** Чи можуть прибиральники брати нові завдання. */
   active: boolean;
   trash: TrashField;
+  /** Де має бути дельфін, коли водолаз у нього на спині (Diver.seatOf). */
+  seat: { pos: THREE.Vector3; quat: THREE.Quaternion };
 }
 
 export interface HelperOut {
@@ -45,6 +47,11 @@ export interface HelperOut {
 
 const tmp = new THREE.Vector3();
 const target = new THREE.Vector3();
+const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const swimQ = new THREE.Quaternion();
+/** Дельфін-помічник: розмір і за скільки секунд підпливає під водолаза. */
+const DOLPHIN_SCALE = 0.9;
+const MOUNT_TIME = 0.35;
 
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -86,6 +93,8 @@ export class Helpers {
   private readonly cleaners: Cleaner[] = [];
   private readonly turtles: Turtle[] = [];
   private dolphin: Mover | null = null;
+  /** 0…1 — дельфін підплив під водолаза (буксир). */
+  private ride = 0;
   private readonly cleanerMesh: THREE.InstancedMesh;
   private readonly turtleMesh: THREE.InstancedMesh;
   private readonly dolphinMesh: THREE.Mesh;
@@ -290,20 +299,29 @@ export class Helpers {
   private updateDolphin(dt: number, ctx: HelperCtx): void {
     const dl = this.dolphin;
     if (!dl) return;
-    const { diver, base } = ctx;
+    const { diver, seat } = ctx;
+    const mesh = this.dolphinMesh;
     if (this.towing) {
-      tmp.set(base.x - diver.x, 0, base.z - diver.z);
-      if (tmp.lengthSq() > 1e-4) tmp.normalize();
-      target.copy(diver).addScaledVector(tmp, 1.6).y += 0.1;
-      steer(dl, target, 30, dt, 10);
+      // Підпливає під водолаза, той лягає йому на спину й хапається за плавець
+      steer(dl, seat.pos, 30, dt, 10);
+      this.ride = Math.min(1, this.ride + dt / MOUNT_TIME);
     } else {
+      if (this.ride > 0) {
+        // Відпустили: пливе далі з того місця й з тією ж швидкістю, що й водолаз
+        dl.pos.copy(mesh.position);
+        dl.vel.copy(ctx.diverVel);
+        dl.yaw = euler.setFromQuaternion(mesh.quaternion, 'YXZ').y;
+        this.ride = 0;
+      }
       const a = this.t * 0.7;
       target.set(diver.x + Math.cos(a) * 3.5, diver.y + 1.3 + Math.sin(this.t * 1.3) * 0.7, diver.z + Math.sin(a) * 3.5);
       steer(dl, target, 9, dt, 3);
     }
-    this.dolphinMesh.position.copy(dl.pos);
-    this.dolphinMesh.rotation.set(dl.pitch + Math.sin(this.t * 4) * 0.08, dl.yaw, Math.sin(this.t * 2) * 0.15);
-    this.dolphinMesh.scale.setScalar(0.9);
+    swimQ.setFromEuler(euler.set(dl.pitch + Math.sin(this.t * 4) * 0.08, dl.yaw, Math.sin(this.t * 2) * 0.15));
+    const k = this.ride * this.ride * (3 - 2 * this.ride);
+    mesh.position.lerpVectors(dl.pos, seat.pos, k);
+    mesh.quaternion.slerpQuaternions(swimQ, seat.quat, k);
+    mesh.scale.setScalar(DOLPHIN_SCALE);
   }
 
   private write(mesh: THREE.InstancedMesh, i: number, m: Mover, scale: number, roll: number): void {

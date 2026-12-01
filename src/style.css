@@ -7,7 +7,7 @@ body {
   height: 100%;
   overflow: hidden;
   background: #0a2236;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Nunito Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: #fff;
   user-select: none;
   -webkit-user-select: none;
@@ -25,11 +25,20 @@ canvas {
   display: block;
 }
 
+/* Текст поверх 3D-сцени: тонкий темний контур + м'яка тінь — читається і на світлій воді, і на темному дні */
+:root {
+  --ts-float: 0 0 1px rgba(0, 18, 30, 0.9), 0 1px 2px rgba(0, 18, 30, 0.85), 0 2px 8px rgba(0, 18, 30, 0.45);
+  --ts-soft: 0 1px 2px rgba(0, 18, 30, 0.55);
+  --glass-bg: linear-gradient(180deg, rgba(12, 52, 76, 0.84), rgba(4, 26, 42, 0.84));
+  --glass-border: 1px solid rgba(160, 235, 255, 0.28);
+  --glass-shadow: 0 8px 24px rgba(0, 12, 24, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --txt-dim: rgba(215, 240, 255, 0.78);
+}
 .hud {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  text-shadow: var(--ts-float);
 }
 .top {
   position: absolute;
@@ -40,14 +49,24 @@ canvas {
   gap: 12px;
   align-items: center;
 }
+/* Верхня панель і назва зони — на 17% більші, щоб легше читались (на вузькому екрані — як були, щоб влізло) */
+.top,
+.zone {
+  zoom: 1.17;
+}
+:where(.narrow) .top,
+:where(.narrow) .zone {
+  zoom: 1;
+}
 .o2 {
   position: relative;
   flex: 0 1 280px;
-  height: 22px;
-  border-radius: 11px;
-  background: rgba(0, 0, 0, 0.35);
+  height: 24px;
+  border-radius: 12px;
+  background: rgba(0, 20, 34, 0.5);
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 2px 8px rgba(0, 12, 24, 0.3);
 }
 .o2-fill {
   position: absolute;
@@ -57,11 +76,26 @@ canvas {
 }
 .o2 span {
   position: absolute;
-  left: 10px;
+  left: 8px;
   top: 0;
-  line-height: 18px;
-  font-weight: 700;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 800;
   font-size: 13px;
+  line-height: 1;
+}
+/* Балон зліва від смуги, як іконки біля чисел праворуч: на світлій смузі його не видно */
+.o2-ic {
+  flex: 0 0 auto;
+  margin-right: -6px;
+  font-size: 22px;
+}
+/* text-shadow не діє на іконки-маски — контур для іконок поверх сцени даємо фільтром */
+.o2-ic,
+.stats .gi {
+  filter: drop-shadow(0 0 1px rgba(0, 18, 30, 0.9)) drop-shadow(0 1px 2px rgba(0, 18, 30, 0.7));
 }
 .o2.low .o2-fill {
   background: linear-gradient(90deg, #ff4d4d, #ff9a76);
@@ -74,7 +108,8 @@ canvas {
 }
 .stats {
   display: flex;
-  gap: 14px;
+  align-items: center;
+  gap: 16px;
   font-weight: 700;
   font-size: 17px;
   white-space: nowrap;
@@ -87,12 +122,13 @@ canvas {
   color: #ff9a76;
   animation: pulse 0.5s infinite alternate;
 }
+/* Під смугою кисню з повітрям 10px, текст на одній лінії з її лівим краєм */
 .zone {
   position: absolute;
-  top: 46px;
-  left: 12px;
+  top: 54px;
+  left: 14px;
   font-size: 14px;
-  opacity: 0.9;
+  font-weight: 600;
 }
 .fps {
   position: absolute;
@@ -103,7 +139,7 @@ canvas {
 }
 .debug {
   position: absolute;
-  top: 58px;
+  top: 76px;
   right: 12px;
   font: 11px/1.4 ui-monospace, Consolas, monospace;
   white-space: pre;
@@ -162,8 +198,9 @@ canvas {
   transform: translateX(-50%);
   color: #fff;
   font-size: 13px;
+  font-weight: 700;
   white-space: nowrap;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  text-shadow: var(--ts-float);
 }
 /* ПК: приціл, коли курсор захоплено (камера за мишкою) */
 .crosshair {
@@ -187,17 +224,23 @@ canvas {
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
-  padding: 6px 14px;
-  border-radius: 14px;
-  background: rgba(0, 0, 0, 0.4);
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
   color: #fff;
   font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
+  text-shadow: var(--ts-soft);
   pointer-events: none;
   display: none;
+  align-items: center;
+  gap: 8px;
 }
 .lock-hint.on {
-  display: block;
+  display: flex;
 }
 /* .narrow ставить src/view.ts за шириною гри (не вікна: на телефоні гра може бути повернута) */
 :where(.narrow) .stats {
@@ -215,9 +258,13 @@ button.icon {
   pointer-events: auto;
   width: 38px;
   height: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  background: rgba(0, 30, 50, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  background: rgba(0, 30, 50, 0.6);
+  box-shadow: 0 2px 8px rgba(0, 12, 24, 0.3);
   color: #fff;
   font-size: 18px;
   line-height: 1;
@@ -238,13 +285,14 @@ button.icon {
 .zone {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .bar {
   width: 150px;
   height: 6px;
   border-radius: 3px;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 20, 34, 0.5);
+  box-shadow: 0 1px 3px rgba(0, 12, 24, 0.35);
   overflow: hidden;
 }
 .bar > div {
@@ -255,25 +303,36 @@ button.icon {
 }
 
 /* ---------- повідомлення ---------- */
-.toasts {
+/* Під верхньою панеллю по центру: підказка туторіалу, під нею — повідомлення */
+.feed {
   position: absolute;
-  top: 18%;
+  top: max(64px, 12%);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: max-content;
   max-width: 92%;
 }
+.toasts {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
 .toast {
-  padding: 9px 16px;
-  border-radius: 12px;
-  background: rgba(0, 30, 50, 0.65);
+  padding: 10px 18px;
+  border-radius: 16px;
+  border: var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
   font-weight: 700;
-  font-size: 17px;
+  font-size: 16px;
+  line-height: 1.3;
   text-align: center;
+  text-shadow: var(--ts-soft);
   opacity: 0;
   transform: translateY(-8px);
   transition: opacity 0.25s, transform 0.25s;
@@ -283,10 +342,12 @@ button.icon {
   transform: none;
 }
 .toast.good {
-  background: rgba(20, 110, 80, 0.75);
+  border-color: rgba(143, 245, 168, 0.55);
+  background: linear-gradient(180deg, rgba(24, 110, 78, 0.88), rgba(10, 64, 46, 0.88));
 }
 .toast.warn {
-  background: rgba(150, 40, 40, 0.75);
+  border-color: rgba(255, 150, 130, 0.55);
+  background: linear-gradient(180deg, rgba(150, 46, 46, 0.88), rgba(90, 20, 26, 0.88));
 }
 
 /* ---------- різання сітки ---------- */
@@ -322,13 +383,16 @@ button.icon {
   height: 72px;
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.8);
-  background: rgba(20, 90, 140, 0.75);
+  background: linear-gradient(180deg, rgba(30, 110, 160, 0.85), rgba(12, 66, 104, 0.85));
+  box-shadow: 0 6px 18px rgba(0, 12, 24, 0.35);
   color: #fff;
   display: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   font: inherit;
+  text-shadow: var(--ts-soft);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -352,50 +416,12 @@ button.icon {
   box-shadow: 0 0 18px #7ff0ff;
 }
 
-/* ---------- автосітка за рекламу ---------- */
-.adnet {
-  position: absolute;
-  left: 14px;
-  bottom: 120px;
-  display: none;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  border: 2px solid rgba(255, 209, 102, 0.9);
-  background: rgba(60, 40, 0, 0.55);
-  color: #fff;
-  font: inherit;
-  cursor: pointer;
-  pointer-events: auto;
-}
-.adnet.on {
-  display: flex;
-}
-.adnet span {
-  font-size: 22px;
-}
-.adnet b {
-  font-size: 14px;
-}
-.adnet small {
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffd166;
-}
-.adnet:disabled {
-  cursor: default;
-}
-.adnet.active {
-  box-shadow: 0 0 16px rgba(255, 209, 102, 0.8);
-}
-
 /* ---------- магазин ---------- */
 .shop {
   position: absolute;
   bottom: 12px;
   left: 50%;
-  width: min(560px, 96%);
+  width: min(720px, 96%);
   transform: translate(-50%, 20px);
   display: flex;
   flex-direction: column;
@@ -415,41 +441,58 @@ button.icon {
   gap: 6px;
 }
 .tabs button {
-  padding: 5px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px 6px 10px;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.5);
-  background: rgba(0, 30, 50, 0.6);
+  border: var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
   color: #fff;
   font: inherit;
   font-size: 13px;
   font-weight: 700;
+  line-height: 1.1;
+  text-shadow: var(--ts-soft);
   cursor: pointer;
 }
+.tabs button > .gi {
+  font-size: 15px;
+  color: #7ff0ff;
+}
 .tabs button.sel {
-  background: #ffd166;
-  border-color: #ffd166;
+  background: linear-gradient(180deg, #ffe08a, #ffc845);
+  border-color: #ffe08a;
+  color: #1b2a33;
+  text-shadow: none;
+}
+.tabs button.sel > .gi {
   color: #1b2a33;
 }
+/* Без прокрутки: кількість колонок рахує hud.ts (--cols), картки стискаються до 96px */
 .cards {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 128px));
   justify-content: center;
   gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
 }
 .card {
-  flex: 0 0 122px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  padding: 8px 6px;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  border-radius: 12px;
-  background: rgba(10, 60, 90, 0.8);
+  gap: 4px;
+  padding: 10px 6px 8px;
+  container-type: inline-size;
+  border: 1px solid rgba(160, 235, 255, 0.4);
+  border-radius: 16px;
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
   color: #fff;
   font: inherit;
   text-align: center;
+  text-shadow: var(--ts-soft);
   cursor: pointer;
 }
 .card:not(:disabled):active {
@@ -463,36 +506,130 @@ button.icon {
   opacity: 0.5;
 }
 .card.done {
-  border-color: rgba(143, 245, 168, 0.7);
+  border-color: rgba(143, 245, 168, 0.6);
 }
 .card b {
   font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 .card small {
   font-size: 11px;
-  opacity: 0.85;
-  min-height: 2.4em;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--txt-dim);
+  min-height: 2.5em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
+/* Ціна — кнопка на всю ширину внизу картки. Усі стани однакової висоти: іконка й текст по центру */
 .card em {
+  align-self: stretch;
+  margin-top: auto;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   font-style: normal;
-  font-weight: 700;
+  font-weight: 800;
+  font-size: 14px;
+  line-height: 1;
   color: #ffd166;
+  white-space: nowrap;
+}
+.card em > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Nunito: рядкові літери сидять трохи нижче центру рядка — слово ледь піднімаємо. Цифри (ціна) вже по центру */
+.card.ad em > span {
+  padding-bottom: 0.04em;
+}
+.card em > .gi {
+  flex: 0 0 auto;
+  font-size: 15px;
+}
+/* Можна купити: жовта об'ємна кнопка, як головна в діалогах */
+.card.buy em {
+  border-color: #ffe9a8;
+  background: linear-gradient(180deg, #ffe38f 0%, #ffcb4a 60%, #f0b02e 100%);
+  box-shadow: 0 3px 10px rgba(255, 190, 60, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -2px 0 rgba(150, 90, 0, 0.25);
+  /* Білий текст із суцільною коричневою обводкою */
+  --stroke: #7a4300;
+  color: #fff;
+}
+/* Обводка тексту на кнопці: контур малюється ПІД заливкою (paint-order), тож літери не тоншають —
+   видно лише зовнішню половину штриха (~1px). Знизу м'яка тінь для об'єму */
+.card.buy em > span,
+.card.off em > span,
+.card.ad em > span {
+  -webkit-text-stroke: 2px var(--stroke);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+/* Не вистачає монет: та сама кнопка, але приглушена */
+.card.off em {
+  border-color: rgba(255, 209, 102, 0.35);
+  background: rgba(0, 16, 28, 0.5);
+  --stroke: #021220;
+  color: #fff;
+}
+/* Умова відкриття — просто текст, може переноситись */
+.card.locked em {
+  height: auto;
+  min-height: 30px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--txt-dim);
+  white-space: normal;
+}
+.card.locked em > .gi {
+  font-size: 13px;
 }
 .card.done em {
+  border-color: rgba(143, 245, 168, 0.35);
+  background: rgba(20, 90, 60, 0.35);
   color: #8ff5a8;
 }
 .card.ad {
-  border-color: #7fe3a0;
+  border-color: rgba(127, 227, 160, 0.65);
 }
+/* «Безкоштовно за рекламу»: зелена об'ємна кнопка, текст із темно-зеленим контуром.
+   Шрифт від ширини картки (cqi): найдовше «Безкоштовно» влазить в один рядок і у вузьку картку */
 .card.ad em {
-  padding: 1px 10px;
-  border-radius: 999px;
-  background: linear-gradient(#5fd38a, #2c9e60);
+  padding: 0 5px;
+  border-color: rgba(190, 255, 210, 0.7);
+  background: linear-gradient(180deg, #6fe39a 0%, #34b56c 55%, #22924f 100%);
+  box-shadow: 0 3px 10px rgba(30, 150, 80, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 -2px 0 rgba(0, 60, 30, 0.25);
+  --stroke: #0b5a2c;
   color: #fff;
-  box-shadow: 0 0 10px rgba(95, 211, 138, 0.6);
+  font-size: clamp(10px, calc((100cqi - 33px) * 0.15), 12px);
+}
+.card.ad em > .gi {
+  font-size: 14px;
+  filter: drop-shadow(0 1px 1px rgba(0, 70, 35, 0.8));
+}
+/* Найвужча картка: без іконки телевізора, щоб текст не обрізався */
+@container (max-width: 100px) {
+  .card.ad em > .gi {
+    display: none;
+  }
 }
 .pips {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 2px;
 }
 .pips i {
@@ -522,41 +659,57 @@ button.icon {
   width: min(640px, 94%);
   max-height: 88%;
   overflow-y: auto;
-  padding: 16px;
-  border-radius: 16px;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  background: rgba(8, 40, 60, 0.95);
+  padding: 20px;
+  border-radius: 20px;
+  border: var(--glass-border);
+  background: linear-gradient(180deg, rgba(12, 52, 76, 0.97), rgba(4, 28, 44, 0.97));
+  box-shadow: 0 16px 40px rgba(0, 8, 16, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   text-shadow: none;
 }
 .panel h2 {
   margin: 0;
   font-size: 22px;
+  font-weight: 800;
+  line-height: 1.25;
 }
 .panel button:not(.icon) {
-  padding: 9px 16px;
-  border-radius: 10px;
-  border: 2px solid rgba(255, 255, 255, 0.6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 8px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
   font: inherit;
-  font-weight: 700;
+  font-weight: 800;
+  line-height: 1.2;
   cursor: pointer;
 }
 .panel button.primary {
-  background: #ffd166;
-  border-color: #ffd166;
+  background: linear-gradient(180deg, #ffe08a, #ffc845);
+  border-color: #ffe08a;
+  box-shadow: 0 4px 12px rgba(255, 200, 70, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.5);
   color: #1b2a33;
 }
+.panel button .gi.emo-i {
+  margin: 0;
+  vertical-align: 0;
+}
 .panel button.danger {
+  min-height: 0;
   font-size: 12px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-color: rgba(255, 120, 120, 0.6);
 }
 .head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  gap: 12px;
+  margin-bottom: 16px;
 }
 .log-zones {
   display: grid;
@@ -569,9 +722,17 @@ button.icon {
   align-items: center;
   gap: 8px;
   font-size: 13px;
+  font-weight: 600;
 }
 .lz span {
-  width: 70px;
+  width: 84px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lz b {
+  min-width: 34px;
+  text-align: right;
 }
 .lz .bar {
   flex: 1;
@@ -583,9 +744,10 @@ button.icon {
 }
 .entry {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: 14px;
   background: rgba(255, 255, 255, 0.05);
   opacity: 0.6;
 }
@@ -593,39 +755,78 @@ button.icon {
   opacity: 1;
   background: rgba(255, 255, 255, 0.1);
 }
-.entry i {
-  flex: 0 0 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.5);
+.entry .pt {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.25);
+  font-size: 26px;
+}
+/* Знайдений вид: плитка в кольорі виду, портрет бірюзовий */
+.entry.found .pt {
+  background: color-mix(in srgb, var(--c) 45%, rgba(10, 40, 55, 0.9));
+  color: #7ff0ff;
+}
+.entry > div:last-child {
+  min-width: 0;
 }
 .entry b {
   display: block;
   font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
 }
 .entry small {
   display: block;
+  margin-top: 2px;
   font-size: 11px;
-  opacity: 0.85;
+  line-height: 1.3;
+  color: var(--txt-dim);
 }
 .entry span {
+  display: block;
+  margin-top: 2px;
   font-size: 10px;
-  opacity: 0.6;
+  font-weight: 700;
+  opacity: 0.55;
 }
 .foot {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 16px;
   font-weight: 700;
 }
 .dialog-panel {
   width: min(380px, 92%);
+  padding: 24px 20px 20px;
   text-align: center;
 }
+.dialog-panel .hero {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: rgba(127, 240, 255, 0.14);
+  color: #7ff0ff;
+  font-size: 40px;
+}
 .dialog-panel p {
-  margin: 10px 0 16px;
-  font-size: 16px;
+  margin: 8px 0 20px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--txt-dim);
+}
+.dialog-panel h2 .gi.emo-i,
+.dialog-panel p .gi.emo-i {
+  color: #7ff0ff;
 }
 .btns {
   display: flex;
@@ -649,9 +850,6 @@ button.icon {
     opacity: 1;
   }
 }
-:where(.narrow) .card {
-  flex-basis: 100px;
-}
 :where(.narrow) .bar {
   width: 110px;
 }
@@ -659,10 +857,636 @@ button.icon {
   bottom: 150px;
 }
 
-/* Телефон: середину лівого краю займає джойстик — кнопка автосітки вгору */
-@media (pointer: coarse) {
-  .adnet {
-    top: 84px;
-    bottom: auto;
+/* Телефон і низьке вікно: компактний магазин — опис в один рядок, дрібніші крапки рівнів */
+@media (max-height: 480px) {
+  .tabs button {
+    padding: 3px 12px;
+    font-size: 12px;
   }
+  .card {
+    gap: 2px;
+    padding: 5px 4px;
+  }
+  .card b {
+    font-size: 13px;
+  }
+  .card small {
+    min-height: 0;
+    -webkit-line-clamp: 1;
+  }
+  .card em {
+    height: 26px;
+  }
+  .pips i {
+    width: 5px;
+    height: 5px;
+  }
+}
+
+/* ---------- туторіал (src/coach.ts) ---------- */
+.coach {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  transition: opacity 0.2s;
+}
+.coach.hidden {
+  opacity: 0;
+}
+.coach-card {
+  max-width: min(560px, 100%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 20px 8px 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(160, 235, 255, 0.28);
+  background: linear-gradient(180deg, rgba(12, 52, 76, 0.82), rgba(4, 26, 42, 0.82));
+  box-shadow: 0 10px 30px rgba(0, 12, 24, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  text-shadow: var(--ts-soft);
+  opacity: 0;
+  transform: translateY(-12px) scale(0.96);
+  transition: opacity 0.3s, transform 0.4s cubic-bezier(0.2, 1.5, 0.4, 1), border-color 0.25s;
+}
+.coach.on .coach-card {
+  opacity: 1;
+  transform: none;
+}
+.coach.ok .coach-card {
+  border-color: rgba(143, 245, 168, 0.75);
+}
+.coach-icon {
+  flex: 0 0 auto;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 3px 4px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(127, 240, 255, 0.12);
+  color: #7ff0ff;
+  transition: background 0.25s, color 0.25s;
+}
+.coach-icon .emo {
+  font-size: 24px;
+  line-height: 1;
+}
+.coach.ok .coach-icon {
+  background: rgba(143, 245, 168, 0.2);
+  color: #8ff5a8;
+}
+.coach-body {
+  min-width: 0;
+}
+.coach-text {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+.coach-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: rgba(225, 245, 255, 0.72);
+}
+/* Крапки зникають разом із карткою підказки */
+.coach-dots {
+  display: flex;
+  gap: 5px;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.coach.on .coach-dots {
+  opacity: 1;
+}
+.coach-dots:empty {
+  display: none;
+}
+.coach-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: width 0.3s, background 0.3s;
+}
+.coach-dots i.f {
+  background: #7ff0ff;
+}
+.coach-dots i.c {
+  width: 18px;
+  background: #ffd166;
+}
+
+/* Згенеровані лінійні іконки: біла маска PNG, колір береться з color */
+.gi {
+  display: inline-block;
+  width: 1.2em;
+  height: 1.2em;
+  vertical-align: middle;
+  background: currentColor;
+  -webkit-mask: center / contain no-repeat;
+  mask: center / contain no-repeat;
+  /* Оптичний центр: у частини малюнків «вага» зміщена (антена телевізора, ручка мішка) — піднімаємо/опускаємо,
+     щоб іконка стояла по центру тексту поруч. translate не заважає анімаціям через transform */
+  translate: 0 var(--oy, 0);
+}
+.gi-ad {
+  --oy: -5%;
+}
+.gi-boat {
+  --oy: -7%;
+}
+.gi-cut {
+  --oy: -6%;
+}
+.gi-depth {
+  --oy: -9%;
+}
+.gi-up-cargo {
+  --oy: -8%;
+}
+.gi-turtle {
+  --oy: -3%;
+}
+.gi-wreck {
+  --oy: -5%;
+}
+.gi-up-lamp {
+  --oy: 6%;
+}
+.gi-up-sprayer {
+  --oy: 5%;
+}
+.gi-up-oxygen {
+  --oy: 3%;
+}
+.gi-up-lift {
+  --oy: 3%;
+}
+.gi-mouse {
+  --oy: 4%;
+}
+.gi-party {
+  --oy: 3%;
+}
+.gi-dolphin {
+  -webkit-mask-image: url('./assets/ui/dolphin.png');
+  mask-image: url('./assets/ui/dolphin.png');
+}
+.gi-log {
+  -webkit-mask-image: url('./assets/ui/log.png');
+  mask-image: url('./assets/ui/log.png');
+}
+.gi-sound {
+  -webkit-mask-image: url('./assets/ui/sound_on.png');
+  mask-image: url('./assets/ui/sound_on.png');
+}
+.off > .gi-sound {
+  -webkit-mask-image: url('./assets/ui/sound_off.png');
+  mask-image: url('./assets/ui/sound_off.png');
+}
+.gi-up-oxygen {
+  -webkit-mask-image: url('./assets/ui/up_oxygen.png');
+  mask-image: url('./assets/ui/up_oxygen.png');
+}
+.gi-up-cargo {
+  -webkit-mask-image: url('./assets/ui/up_cargo.png');
+  mask-image: url('./assets/ui/up_cargo.png');
+}
+.gi-up-speed {
+  -webkit-mask-image: url('./assets/ui/up_speed.png');
+  mask-image: url('./assets/ui/up_speed.png');
+}
+.gi-up-magnet {
+  -webkit-mask-image: url('./assets/ui/up_magnet.png');
+  mask-image: url('./assets/ui/up_magnet.png');
+}
+.gi-up-suit {
+  -webkit-mask-image: url('./assets/ui/up_suit.png');
+  mask-image: url('./assets/ui/up_suit.png');
+}
+.gi-up-lift {
+  -webkit-mask-image: url('./assets/ui/up_lift.png');
+  mask-image: url('./assets/ui/up_lift.png');
+}
+.gi-up-sprayer {
+  -webkit-mask-image: url('./assets/ui/up_sprayer.png');
+  mask-image: url('./assets/ui/up_sprayer.png');
+}
+.gi-up-lamp {
+  -webkit-mask-image: url('./assets/ui/up_lamp.png');
+  mask-image: url('./assets/ui/up_lamp.png');
+}
+.gi-up-deep {
+  -webkit-mask-image: url('./assets/ui/up_deep.png');
+  mask-image: url('./assets/ui/up_deep.png');
+}
+.gi-cleaner {
+  -webkit-mask-image: url('./assets/ui/ic_cleaner.png');
+  mask-image: url('./assets/ui/ic_cleaner.png');
+}
+.gi-turtle {
+  -webkit-mask-image: url('./assets/ui/ic_turtle.png');
+  mask-image: url('./assets/ui/ic_turtle.png');
+}
+.gi-map {
+  -webkit-mask-image: url('./assets/ui/ic_map.png');
+  mask-image: url('./assets/ui/ic_map.png');
+}
+.gi-anchor {
+  -webkit-mask-image: url('./assets/ui/ic_anchor.png');
+  mask-image: url('./assets/ui/ic_anchor.png');
+}
+.gi-boat {
+  -webkit-mask-image: url('./assets/ui/ic_boat.png');
+  mask-image: url('./assets/ui/ic_boat.png');
+}
+.gi-waves {
+  -webkit-mask-image: url('./assets/ui/ic_waves.png');
+  mask-image: url('./assets/ui/ic_waves.png');
+}
+.gi-cold {
+  -webkit-mask-image: url('./assets/ui/ic_cold.png');
+  mask-image: url('./assets/ui/ic_cold.png');
+}
+.gi-wreck {
+  -webkit-mask-image: url('./assets/ui/ic_wreck.png');
+  mask-image: url('./assets/ui/ic_wreck.png');
+}
+.gi-lock {
+  -webkit-mask-image: url('./assets/ui/ic_lock.png');
+  mask-image: url('./assets/ui/ic_lock.png');
+}
+.gi-check {
+  -webkit-mask-image: url('./assets/ui/ic_check.png');
+  mask-image: url('./assets/ui/ic_check.png');
+}
+.gi-ad {
+  -webkit-mask-image: url('./assets/ui/ic_ad.png');
+  mask-image: url('./assets/ui/ic_ad.png');
+}
+.gi-cut {
+  -webkit-mask-image: url('./assets/ui/ic_cut.png');
+  mask-image: url('./assets/ui/ic_cut.png');
+}
+.gi-party {
+  -webkit-mask-image: url('./assets/ui/ic_party.png');
+  mask-image: url('./assets/ui/ic_party.png');
+}
+.gi-mouse {
+  -webkit-mask-image: url('./assets/ui/ic_mouse.png');
+  mask-image: url('./assets/ui/ic_mouse.png');
+}
+/* Іконки, що замінили емодзі в текстах (src/emoji.ts): трохи нижче, щоб стояли по лінії рядка */
+.gi.emo-i {
+  vertical-align: -0.25em;
+  margin: 0 0.1em;
+}
+.gi-sp-angler {
+  -webkit-mask-image: url('./assets/ui/sp_angler.png');
+  mask-image: url('./assets/ui/sp_angler.png');
+}
+.gi-sp-cleaner {
+  -webkit-mask-image: url('./assets/ui/sp_cleaner.png');
+  mask-image: url('./assets/ui/sp_cleaner.png');
+}
+.gi-sp-clown {
+  -webkit-mask-image: url('./assets/ui/sp_clown.png');
+  mask-image: url('./assets/ui/sp_clown.png');
+}
+.gi-sp-conger {
+  -webkit-mask-image: url('./assets/ui/sp_conger.png');
+  mask-image: url('./assets/ui/sp_conger.png');
+}
+.gi-sp-crab {
+  -webkit-mask-image: url('./assets/ui/sp_crab.png');
+  mask-image: url('./assets/ui/sp_crab.png');
+}
+.gi-sp-dolphin {
+  -webkit-mask-image: url('./assets/ui/sp_dolphin.png');
+  mask-image: url('./assets/ui/sp_dolphin.png');
+}
+.gi-sp-glowjelly {
+  -webkit-mask-image: url('./assets/ui/sp_glowjelly.png');
+  mask-image: url('./assets/ui/sp_glowjelly.png');
+}
+.gi-sp-lantern {
+  -webkit-mask-image: url('./assets/ui/sp_lantern.png');
+  mask-image: url('./assets/ui/sp_lantern.png');
+}
+.gi-sp-manta {
+  -webkit-mask-image: url('./assets/ui/sp_manta.png');
+  mask-image: url('./assets/ui/sp_manta.png');
+}
+.gi-sp-moray {
+  -webkit-mask-image: url('./assets/ui/sp_moray.png');
+  mask-image: url('./assets/ui/sp_moray.png');
+}
+.gi-sp-octopus {
+  -webkit-mask-image: url('./assets/ui/sp_octopus.png');
+  mask-image: url('./assets/ui/sp_octopus.png');
+}
+.gi-sp-otter {
+  -webkit-mask-image: url('./assets/ui/sp_otter.png');
+  mask-image: url('./assets/ui/sp_otter.png');
+}
+.gi-sp-parrot {
+  -webkit-mask-image: url('./assets/ui/sp_parrot.png');
+  mask-image: url('./assets/ui/sp_parrot.png');
+}
+.gi-sp-ray {
+  -webkit-mask-image: url('./assets/ui/sp_ray.png');
+  mask-image: url('./assets/ui/sp_ray.png');
+}
+.gi-sp-sardine {
+  -webkit-mask-image: url('./assets/ui/sp_sardine.png');
+  mask-image: url('./assets/ui/sp_sardine.png');
+}
+.gi-sp-seahorse {
+  -webkit-mask-image: url('./assets/ui/sp_seahorse.png');
+  mask-image: url('./assets/ui/sp_seahorse.png');
+}
+.gi-sp-seal {
+  -webkit-mask-image: url('./assets/ui/sp_seal.png');
+  mask-image: url('./assets/ui/sp_seal.png');
+}
+.gi-sp-shark {
+  -webkit-mask-image: url('./assets/ui/sp_shark.png');
+  mask-image: url('./assets/ui/sp_shark.png');
+}
+.gi-sp-squid {
+  -webkit-mask-image: url('./assets/ui/sp_squid.png');
+  mask-image: url('./assets/ui/sp_squid.png');
+}
+.gi-sp-starfish {
+  -webkit-mask-image: url('./assets/ui/sp_starfish.png');
+  mask-image: url('./assets/ui/sp_starfish.png');
+}
+.gi-sp-sunfish {
+  -webkit-mask-image: url('./assets/ui/sp_sunfish.png');
+  mask-image: url('./assets/ui/sp_sunfish.png');
+}
+.gi-sp-tang {
+  -webkit-mask-image: url('./assets/ui/sp_tang.png');
+  mask-image: url('./assets/ui/sp_tang.png');
+}
+.gi-sp-tuna {
+  -webkit-mask-image: url('./assets/ui/sp_tuna.png');
+  mask-image: url('./assets/ui/sp_tuna.png');
+}
+.gi-sp-turtle {
+  -webkit-mask-image: url('./assets/ui/sp_turtle.png');
+  mask-image: url('./assets/ui/sp_turtle.png');
+}
+.gi-sp-urchin {
+  -webkit-mask-image: url('./assets/ui/sp_urchin.png');
+  mask-image: url('./assets/ui/sp_urchin.png');
+}
+.gi-sp-whale {
+  -webkit-mask-image: url('./assets/ui/sp_whale.png');
+  mask-image: url('./assets/ui/sp_whale.png');
+}
+/* Значення у верхній панелі: іконка + число */
+.stats > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stats > span[hidden] {
+  display: none;
+}
+/* Монета кольорова: картинка замість маски */
+.gi.gi-coin {
+  background: url('./assets/ui/coin.png') center / contain no-repeat;
+  -webkit-mask: none;
+  mask: none;
+}
+.gi-depth {
+  -webkit-mask-image: url('./assets/ui/ic_depth.png');
+  mask-image: url('./assets/ui/ic_depth.png');
+}
+button.icon > .ic {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}
+/* Іконка над назвою картки */
+.card > .gi {
+  font-size: 22px;
+  color: #7ff0ff;
+}
+
+/* Лінійні іконки */
+.ic {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+.ic * {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ic .lb,
+.ic .knob,
+.ic .dot {
+  fill: currentColor;
+}
+.ic.mouse .lb {
+  animation: coach-blink 1.1s ease-in-out infinite;
+}
+.ic.look {
+  animation: coach-sway 1.8s ease-in-out infinite;
+}
+.ic.joy .knob {
+  animation: coach-knob 2.4s ease-in-out infinite;
+}
+.ic.swipe .dot {
+  animation: coach-sway 1.6s ease-in-out infinite;
+}
+.ic.tap .ring {
+  animation: coach-tap 1.3s ease-out infinite;
+}
+.ic.rise,
+.gi.rise {
+  animation: coach-rise 2s ease-in-out infinite;
+}
+.ic.drop path:first-child,
+.ic.drop path:nth-child(2),
+.gi.drop {
+  animation: coach-drop 1.4s ease-in-out infinite;
+}
+.ic.up {
+  animation: coach-up 1.4s ease-in-out infinite;
+}
+.ic.sink,
+.gi.sink {
+  animation: coach-drop 1.6s ease-in-out infinite;
+}
+.ic.check path {
+  stroke-width: 2.4;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: coach-draw 0.35s 0.05s ease-out forwards;
+}
+@keyframes coach-blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+@keyframes coach-sway {
+  0%,
+  100% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+@keyframes coach-knob {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(0, -4px);
+  }
+  50% {
+    transform: translate(4px, 0);
+  }
+  75% {
+    transform: translate(0, 4px);
+  }
+}
+@keyframes coach-tap {
+  0% {
+    transform: scale(0.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+@keyframes coach-rise {
+  50% {
+    transform: translateY(-2px);
+  }
+}
+@keyframes coach-drop {
+  0%,
+  100% {
+    transform: translateY(-2px);
+  }
+  50% {
+    transform: translateY(1.5px);
+  }
+}
+@keyframes coach-up {
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+@keyframes coach-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Клавіші: світяться, коли їх справді натискають */
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-bottom-width: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: 700 11px/1 'Nunito Variable', system-ui, sans-serif;
+  vertical-align: middle;
+  transition: background 0.1s, color 0.1s, transform 0.1s;
+}
+kbd.down {
+  background: #7ff0ff;
+  border-color: #7ff0ff;
+  color: #06202e;
+  transform: translateY(1px);
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(3, 21px);
+  gap: 2px;
+}
+.keys kbd {
+  grid-row: 2;
+}
+.keys kbd[data-k='KeyW'] {
+  grid-row: 1;
+  grid-column: 2;
+}
+.coach-sub kbd {
+  margin: -3px 1px 0;
+}
+
+/* Що зараз пояснює підказка: пульсуюча рамка */
+.coach-focus {
+  outline: 3px solid #7ff0ff;
+  outline-offset: 3px;
+  animation: coach-focus 1.2s ease-in-out infinite;
+}
+/* У лічильника монет своя анімація (bump) — пульс додаємо до неї, а не замість */
+.coins.bump.coach-focus {
+  animation: bump 0.3s ease-out, coach-focus 1.2s ease-in-out infinite;
+}
+@keyframes coach-focus {
+  50% {
+    outline-color: rgba(127, 240, 255, 0.35);
+    outline-offset: 6px;
+  }
+}
+
+/* Телефон і низьке вікно: компактніше */
+@media (max-height: 480px) {
+  .coach-card {
+    min-height: 48px;
+    padding: 6px 16px 6px 6px;
+    gap: 10px;
+  }
+  .coach-text {
+    font-size: 15px;
+  }
+  .coach-sub {
+    font-size: 12px;
+  }
+  .coach-icon {
+    min-width: 34px;
+    min-height: 34px;
+  }
+}
+
+/* Арабська: макет лишається зліва направо, а напрям кожного рядка тексту браузер визначає за його вмістом */
+.toast,
+.coach-text,
+.coach-sub,
+.zone-name,
+.action-label,
+.lock-hint,
+.card b,
+.card small,
+.card em,
+.panel h2,
+.panel p,
+.entry b,
+.entry small {
+  unicode-bidi: plaintext;
 }

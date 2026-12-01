@@ -157,12 +157,10 @@ export const TRASH_STATS: Record<string, TrashStats> = {
 /** Ціна предмета: що далі від берега й що дальше море, то дорожче. */
 export const trashValue = (base: number, z: number) => Math.max(1, Math.round(base * (1 + z / 45) * REGION.valueMul));
 
-// ---------- збирання рукою і автосітка за рекламу ----------
+// ---------- збирання рукою і рівень за рекламу ----------
 
 /** Наскільки далеко дотягується рука водолаза (по горизонталі / по висоті). */
 export const HAND = { reach: 3.2, vertical: 5 };
-/** Автосітка за перегляд реклами: тривалість і радіус. */
-export const AD_NET = { seconds: 90, radius: 4 };
 /** Рівень спорядження за перегляд реклами (замість ціни на картці): не частіше ніж раз на cooldown секунд. */
 export const AD_UPGRADE = { cooldown: 120 };
 

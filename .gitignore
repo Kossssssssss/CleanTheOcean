@@ -3,3 +3,7 @@ dist/
 blender/out/
 *.log
 .DS_Store
+.wrangler/
+.dev.vars
+art/raw/
+art/final/

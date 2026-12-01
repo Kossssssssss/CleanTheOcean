@@ -14,6 +14,13 @@ const UP = new THREE.Vector3(0, 1, 0);
 const tmpN = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 
+/**
+ * Верхи на дельфіні (у системі тіла водолаза): де дельфін (`y`, `z`, нахил носом униз `pitch`),
+ * наскільки водолаз піднімається над дном, щоб дельфін не черкав пісок, і поза — руки тримають спинний плавець.
+ */
+const RIDE = { y: -0.42, z: 1.0, pitch: 0.1, lift: 0.35, tilt: -0.04, armX: -0.5, armIn: 0.3, elbow: 0.1, legSpread: 0.12 };
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
 function wrapAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
@@ -60,6 +67,10 @@ export class Diver {
   private bagPop = 0;
   private bagTrail = 0;
   private bagRoll = 0;
+  /** 0…1 — наскільки водолаз у позі «верхи на дельфіні». */
+  private ride = 0;
+  /** Точка на тілі водолаза, де під ним пливе дельфін. */
+  private readonly seat = new THREE.Object3D();
 
   constructor(scene: THREE.Scene) {
     // Модель з Blender лежить уздовж +z (пливе «обличчям уперед»); руки, ноги й ласти — окремо, з початком у суглобі
@@ -88,6 +99,9 @@ export class Diver {
     this.bag.position.set(0.27, -0.1, -0.2);
     this.bag.add(this.bagMesh, this.fill);
     this.body.add(this.bag);
+    this.seat.position.set(0, RIDE.y, RIDE.z);
+    this.seat.rotation.x = RIDE.pitch;
+    this.body.add(this.seat);
 
     this.group.add(this.body);
     scene.add(this.group);
@@ -141,6 +155,12 @@ export class Diver {
     return this.body.localToWorld(out.set(0, 0.05, 0.85));
   }
 
+  /** Де має бути дельфін, поки водолаз тримається в нього на спині (світові позиція й поворот). */
+  seatOf(pos: THREE.Vector3, quat: THREE.Quaternion): void {
+    this.seat.getWorldPosition(pos);
+    this.seat.getWorldQuaternion(quat);
+  }
+
   place(x: number, z: number): void {
     const floor = heightAt(x, z);
     this.pos.set(x, Math.max(Math.min(floor + WORLD.hover, WORLD.surfaceY), floor + 0.5), z);
@@ -165,7 +185,10 @@ export class Diver {
     this.bagFill = clamp(fill, 0, 1);
   }
 
-  /** `move` — бажаний напрям у світі (x, z), довжина ≤ 1. `tow` — точка, до якої пливемо автоматично (дельфін або клік по сміттю) зі швидкістю `autoSpeed`. */
+  /**
+   * `move` — бажаний напрям у світі (x, z), довжина ≤ 1. `tow` — точка, до якої пливемо автоматично (дельфін або клік по сміттю)
+   * зі швидкістю `autoSpeed`. `riding` — тримаємось за дельфіна.
+   */
   update(
     dt: number,
     move: { x: number; z: number },
@@ -173,9 +196,11 @@ export class Diver {
     magnet: number,
     tow: THREE.Vector3 | null = null,
     autoSpeed = DOLPHIN.towSpeed,
-    boosted = false,
+    riding = false,
   ): void {
     this.t += dt;
+    this.ride += ((riding ? 1 : 0) - this.ride) * (1 - Math.exp(-dt * 6));
+    const r = this.ride;
     let tx = move.x * speed;
     let tz = move.z * speed;
     // Інерція у воді: розганяється швидко (керування слухняне), а гальмує м'якше — ковзає
@@ -197,7 +222,7 @@ export class Diver {
     this.pos.z = clamp(this.pos.z + this.vel.z * dt, WORLD.minZ, WORLD.maxZ);
 
     const floor = heightAt(this.pos.x, this.pos.z);
-    let ty = Math.max(Math.min(floor + WORLD.hover, WORLD.surfaceY), floor + 0.5);
+    let ty = Math.max(Math.min(floor + WORLD.hover + RIDE.lift * r, WORLD.surfaceY), floor + 0.5);
     // Каміння перепливає згори (вбік не пускає main.ts). Дивимось і трохи вперед — підніматись починаємо заздалегідь.
     const ax = this.pos.x + this.vel.x * 0.25;
     const az = this.pos.z + this.vel.z * 0.25;
@@ -222,18 +247,20 @@ export class Diver {
     this.slope += (slope - this.slope) * (1 - Math.exp(-dt * 4));
 
     const kick = Math.min(1, sp / speed);
-    this.body.position.y = Math.sin(this.t * 2) * 0.07;
+    this.body.position.y = Math.sin(this.t * 2) * 0.07 * (1 - 0.7 * r);
     this.body.rotation.z = Math.sin(this.t * 1.3) * 0.05;
-    this.body.rotation.x = 0.12 - kick * 0.12 + this.slope;
+    this.body.rotation.x = lerp(0.12 - kick * 0.12, RIDE.tilt, r) + this.slope;
 
     // Ноги: поперемінний кроль від стегна, ласти запізнюються — «хлист».
     // Фазу накопичуємо, а не рахуємо як t·частота: інакше зміна швидкості смикає ласти.
-    this.kickPhase += dt * (2.6 + 4.4 * kick);
-    const legA = 0.06 + 0.2 * kick;
-    const finA = 0.1 + 0.3 * kick;
+    // На дельфіні ноги не гребуть — лише тріпочуть у потоці
+    this.kickPhase += dt * lerp(2.6 + 4.4 * kick, 5, r);
+    const legA = lerp(0.06 + 0.2 * kick, 0.05, r);
+    const finA = lerp(0.1 + 0.3 * kick, 0.14, r);
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1;
       this.legs[i].upper.rotation.x = s * legA * Math.sin(this.kickPhase);
+      this.legs[i].upper.rotation.y = s * RIDE.legSpread * r;
       this.legs[i].lower.rotation.x = s * finA * Math.sin(this.kickPhase - 1);
     }
 
@@ -246,10 +273,12 @@ export class Diver {
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1;
       const arm = this.arms[i];
-      arm.upper.rotation.y = s * amp * 1.25 * sweep;
-      arm.upper.rotation.x = amp * 0.35 * Math.sin(a);
-      arm.lower.rotation.y = -s * amp * 1.2 * bend;
-      arm.lower.rotation.x = amp * 0.3 * bend;
+      // Верхи: обидві руки тягнуться вперед до плавця, ледь здригаються від потоку
+      const jig = Math.sin(this.t * 9 + i * 2) * 0.03;
+      arm.upper.rotation.y = lerp(s * amp * 1.25 * sweep, -s * RIDE.armIn, r);
+      arm.upper.rotation.x = lerp(amp * 0.35 * Math.sin(a), RIDE.armX + jig, r);
+      arm.lower.rotation.y = lerp(-s * amp * 1.2 * bend, 0, r);
+      arm.lower.rotation.x = lerp(amp * 0.3 * bend, RIDE.elbow, r);
     }
 
     // Сумка: росте з рівнем, на швидкості волочиться позаду, на поворотах відхиляється
@@ -273,7 +302,6 @@ export class Diver {
     this.ring.mesh.visible = magnet > 0;
     if (magnet > 0) {
       this.ring.place(this.pos.x, this.pos.z, magnet * 0.93, magnet);
-      this.ring.material.color.set(boosted ? 0xffd166 : 0x7ff0ff);
     }
   }
 }

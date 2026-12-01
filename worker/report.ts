@@ -1,0 +1,383 @@
+// Сторінка звітів /report?days=7&v=<збірка>: запити до D1, графіки (CSS, без JS) і таблиці.
+// Вхід — HTTP Basic, пароль із секрету REPORT_PASSWORD (ім'я будь-яке). Без секрету сторінки немає (404).
+
+type Row = Record<string, string | number | null>;
+interface Stmt {
+  bind(...v: unknown[]): Stmt;
+  all(): Promise<{ results: Row[] }>;
+}
+export interface ReportEnv {
+  DB: { prepare(sql: string): Stmt };
+  REPORT_PASSWORD?: string;
+}
+
+const SEAS: Array<[string, string]> = [
+  ['bay', 'Бухта'],
+  ['reef', 'Кораловий риф'],
+  ['kelp', 'Ламінарієвий ліс'],
+  ['harbor', 'Гавань'],
+  ['trench', 'Западина'],
+];
+const SEA = new Map(SEAS);
+
+/** Кроки воронки нових гравців: назва → умова на будь-яку подію гравця. */
+const FUNNEL: Array<[string, string]> = [
+  ['Відкрили гру', `ev = 'start'`],
+  ['Побачили перший кадр', `ev = 'ready'`],
+  ['Пройшли «плисти»', `ev = 'tut' AND json_extract(data, '$.step') = 'move'`],
+  ['Перше пірнання', `ev = 'dive'`],
+  ['Перша здача сміття', `ev = 'deliver'`],
+  ['Перша покупка', `ev = 'buy'`],
+  ['Зона очищена на 25%', `ev = 'milestone'`],
+  ['Кораловий риф', `region = 'reef'`],
+  ['Ламінарієвий ліс', `region = 'kelp'`],
+  ['Гавань', `region = 'harbor'`],
+  ['Западина', `region = 'trench'`],
+  ['Кит врятований', `ev = 'rescue' AND json_extract(data, '$.animal') = 'whale'`],
+];
+
+/** Кроки туторіалу в порядку гри (src/tutorial.ts). */
+const TUT = ['move', 'look', 'grab', 'o2', 'deliver', 'more', 'buy', 'again', 'autonet', 'cleaners', 'dolphin'];
+
+// ---------- вхід ----------
+
+function same(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  return x.byteLength === y.byteLength && (crypto.subtle as unknown as { timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean }).timingSafeEqual(x, y);
+}
+
+function authorized(req: Request, password: string): boolean {
+  const h = req.headers.get('authorization') ?? '';
+  if (!h.startsWith('Basic ')) return false;
+  try {
+    const pair = atob(h.slice(6));
+    return same(pair.slice(pair.indexOf(':') + 1), password);
+  } catch {
+    return false;
+  }
+}
+
+// ---------- розмітка ----------
+
+const esc = (s: unknown): string =>
+  String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+const n = (v: unknown): number => Number(v) || 0;
+const int = (v: number): string => Math.round(v).toLocaleString('uk-UA');
+const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 100)}%` : '—');
+const mins = (sec: number): string => (sec < 60 ? `${Math.round(sec)} с` : `${(sec / 60).toFixed(1)} хв`);
+
+function table(head: string[], rows: Array<Array<string | number>>, note = ''): string {
+  if (!rows.length) return '<p class="empty">Даних ще немає</p>';
+  return (
+    (note ? `<p class="note">${note}</p>` : '') +
+    '<div class="wrap"><table><thead><tr>' +
+    head.map((h) => `<th>${esc(h)}</th>`).join('') +
+    '</tr></thead><tbody>' +
+    rows.map((r) => '<tr>' + r.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') +
+    '</tbody></table></div>'
+  );
+}
+
+/** Таблиця згорнута під графіком — для точних чисел. */
+const details = (inner: string): string => `<details><summary>Таблиця</summary>${inner}</details>`;
+
+interface Bar {
+  label: string;
+  value: number;
+  /** Текст праворуч від числа (частка тощо). */
+  note?: string;
+  /** Підказка при наведенні. */
+  tip?: string;
+}
+
+/** Горизонтальні стовпчики: мітка — смуга — число. Один ряд, тож без легенди. */
+function hbars(bars: Bar[], max = Math.max(1, ...bars.map((b) => b.value))): string {
+  if (!bars.length) return '<p class="empty">Даних ще немає</p>';
+  return (
+    '<div class="hbars">' +
+    bars
+      .map((b) => {
+        const w = (b.value / max) * 100;
+        return `<div class="hb" title="${esc(b.tip ?? `${b.label}: ${int(b.value)}${b.note ? ' · ' + b.note : ''}`)}">
+<span class="hb-l">${esc(b.label)}</span><span class="hb-t"><span class="hb-f" style="width:${w.toFixed(2)}%"></span></span>
+<span class="hb-v">${int(b.value)}${b.note ? ` <small>${esc(b.note)}</small>` : ''}</span></div>`;
+      })
+      .join('') +
+    '</div>'
+  );
+}
+
+/** Вертикальні стовпчики по днях, два ряди стопкою (нові знизу). Легенда й підказки. */
+function dayColumns(rows: Row[]): string {
+  if (!rows.length) return '<p class="empty">Даних ще немає</p>';
+  const max = Math.max(1, ...rows.map((r) => n(r.sessions)));
+  const cols = rows
+    .map((r) => {
+      const fresh = n(r.fresh);
+      const other = Math.max(0, n(r.sessions) - fresh);
+      const d = String(r.d);
+      return `<div class="col" title="${esc(`${d}: ${int(n(r.sessions))} сесій, з них нових гравців ${int(fresh)}`)}">
+<span class="col-v">${int(n(r.sessions))}</span>
+<span class="col-s" style="height:${((other / max) * 100).toFixed(2)}%"></span>
+<span class="col-n" style="height:${((fresh / max) * 100).toFixed(2)}%"></span>
+<span class="col-d">${esc(d.slice(5))}</span></div>`;
+    })
+    .join('');
+  return `<div class="legend"><span><i class="sw sw-n"></i>Сесії нових гравців</span><span><i class="sw sw-s"></i>Інші сесії</span></div>
+<div class="cols">${cols}</div>`;
+}
+
+function tiles(items: Array<[string, string, string?]>): string {
+  return (
+    '<div class="tiles">' +
+    items.map(([k, v, sub]) => `<div class="tile"><div class="tile-v">${esc(v)}</div><div class="tile-k">${esc(k)}</div>${sub ? `<div class="tile-s">${esc(sub)}</div>` : ''}</div>`).join('') +
+    '</div>'
+  );
+}
+
+const STYLE = `
+:root{color-scheme:light;--bg:#f4f3ef;--surface:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--muted:#6f6e69;--line:#e4e2dc;--grid:#ecebe6;
+--s1:#2a78d6;--s1-soft:#a9c9f0;--accent:#1b6fb8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#111110;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;
+--muted:#9a998f;--line:#33322f;--grid:#262624;--s1:#3987e5;--s1-soft:#2c4a70;--accent:#6aa8f0}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#111110;--surface:#1a1a19;--ink:#f0efec;--ink2:#c3c2b7;--muted:#9a998f;--line:#33322f;
+--grid:#262624;--s1:#3987e5;--s1-soft:#2c4a70;--accent:#6aa8f0}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1100px;margin:0 auto}h1{margin:0 0 12px;font-size:24px}
+h2{margin:0 0 4px;font-size:18px}h3{margin:16px 0 6px;font-size:15px}
+nav{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:0 0 8px;color:var(--ink2)}
+nav a,nav b{padding:3px 10px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink2);font-size:13px}
+nav b{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin:16px 0}
+.note,.empty{color:var(--muted);margin:2px 0 12px;font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:16px 0}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile-v{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums}.tile-k{color:var(--ink2);font-size:13px}.tile-s{color:var(--muted);font-size:12px}
+.hbars{display:grid;gap:6px}
+.hb{display:grid;grid-template-columns:minmax(90px,220px) 1fr minmax(70px,auto);gap:10px;align-items:center;padding:2px 0}
+.hb:hover .hb-f{filter:brightness(1.12)}.hb:hover .hb-l{color:var(--ink)}
+.hb-l{color:var(--ink2);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb-t{height:14px;background:var(--grid);border-radius:0 4px 4px 0}
+.hb-f{display:block;height:100%;min-width:2px;background:var(--s1);border-radius:0 4px 4px 0}
+.hb-v{font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}.hb-v small{color:var(--muted)}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--ink2);margin:4px 0 8px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.sw-n,.col-n{background:var(--s1)}.sw-s,.col-s{background:var(--s1-soft)}
+.cols{display:flex;align-items:stretch;gap:2px;height:200px;overflow-x:auto;padding-top:18px;border-bottom:1px solid var(--line)}
+.col{position:relative;flex:1 0 18px;max-width:48px;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:18px}
+.col:hover .col-n,.col:hover .col-s{filter:brightness(1.12)}
+.col-s{display:block;border-radius:4px 4px 0 0;margin-bottom:2px}.col-n{display:block}
+.col-s[style*="height:0.00%"]{margin:0}.col-s[style*="height:0.00%"]+.col-n{border-radius:4px 4px 0 0}
+.col-v{position:absolute;top:-16px;left:0;right:0;text-align:center;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.col-d{position:absolute;bottom:0;left:0;right:0;text-align:center;font-size:11px;color:var(--muted)}
+details{margin-top:10px}summary{cursor:pointer;color:var(--accent);font-size:13px}
+.wrap{overflow-x:auto;margin-top:8px}table{border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:5px 10px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{color:var(--ink2);font-weight:600}
+@media (max-width:600px){body{padding:12px}.hb{grid-template-columns:minmax(70px,120px) 1fr auto}.tile-v{font-size:22px}}
+`;
+
+// ---------- звіт ----------
+
+export async function report(req: Request, env: ReportEnv): Promise<Response> {
+  if (!env.REPORT_PASSWORD) return new Response(null, { status: 404 });
+  if (!authorized(req, env.REPORT_PASSWORD)) {
+    return new Response('Потрібен пароль', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="clean-the-ocean"' } });
+  }
+  const url = new URL(req.url);
+  const days = Math.min(90, Math.max(1, Math.floor(Number(url.searchParams.get('days')) || 7)));
+  const vRaw = url.searchParams.get('v') ?? '';
+  const ver = /^[\w.-]{1,40}$/.test(vRaw) ? vRaw : '';
+  const since = Date.now() - days * 86_400_000;
+
+  /** Фільтр періоду й збірки; `p` — префікс таблиці в JOIN. Параметри: ?1 — з якого часу, ?2 — збірка. */
+  const W = (p = '') => `${p}ts > ?1` + (ver ? ` AND ${p}ver = ?2` : '');
+  const args = ver ? [since, ver] : [since];
+  const NEW = `SELECT DISTINCT uid FROM events WHERE ${W()} AND ev = 'start' AND json_extract(data, '$.new') = 1`;
+  const q = (sql: string, a: unknown[] = args) =>
+    env.DB.prepare(sql.replace(/\s+/g, ' '))
+      .bind(...a)
+      .all()
+      .then((r) => r.results);
+
+  let body: string;
+  try {
+    const [sum, dur, med, gt, daily, fun, tut, exits, seas, buys, ads, load, probs, countries, all, versions] = await Promise.all([
+      q(`SELECT COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions,
+           SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh FROM events WHERE ${W()}`),
+      q(`SELECT CASE WHEN d < 60 THEN 0 WHEN d < 300 THEN 1 WHEN d < 900 THEN 2 WHEN d < 1800 THEN 3 WHEN d < 3600 THEN 4 ELSE 5 END AS b,
+           COUNT(*) AS n FROM (SELECT (MAX(ts) - MIN(ts)) / 1000.0 AS d FROM events WHERE ${W()} GROUP BY sid) GROUP BY b`),
+      q(`WITH s AS (SELECT (MAX(ts) - MIN(ts)) / 1000.0 AS d FROM events WHERE ${W()} GROUP BY sid)
+         SELECT d FROM s ORDER BY d LIMIT 1 OFFSET (SELECT COUNT(*) / 2 FROM s)`),
+      q(`SELECT AVG(g) AS avg, COUNT(*) AS n FROM (SELECT MAX(gt) AS g FROM events WHERE ${W()} GROUP BY uid)`),
+      q(`SELECT date(ts / 1000, 'unixepoch') AS d, COUNT(DISTINCT sid) AS sessions, COUNT(DISTINCT uid) AS players,
+           SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh, SUM(ev = 'deliver') AS delivers,
+           SUM(ev = 'buy') AS buys FROM events WHERE ${W()} GROUP BY d ORDER BY d`),
+      q(`SELECT ${FUNNEL.map((_, i) => `SUM(s${i}) AS s${i}`).join(', ')} FROM (
+           SELECT uid, ${FUNNEL.map(([, c], i) => `MAX(${c}) AS s${i}`).join(', ')}
+           FROM events WHERE uid IN (${NEW}) GROUP BY uid)`),
+      q(`SELECT json_extract(data, '$.step') AS step, COUNT(DISTINCT uid) AS n FROM events
+           WHERE ${W()} AND ev = 'tut' AND uid IN (${NEW}) GROUP BY step`),
+      q(`SELECT ev, region, COUNT(*) AS n FROM (
+           SELECT ev, region, ROW_NUMBER() OVER (PARTITION BY sid ORDER BY ts DESC, id DESC) AS rn FROM events WHERE ${W()})
+         WHERE rn = 1 GROUP BY ev, region ORDER BY n DESC LIMIT 15`),
+      q(`SELECT region, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions, SUM(ev = 'deliver') AS delivers,
+           SUM(ev = 'buy') AS buys, SUM(ev = 'faint') AS faints, SUM(ev = 'win') AS wins
+         FROM events WHERE ${W()} AND region IS NOT NULL GROUP BY region`),
+      q(`SELECT json_extract(data, '$.item') AS item, COUNT(*) AS n, SUM(json_extract(data, '$.ad')) AS ad,
+           AVG(json_extract(data, '$.cost')) AS cost, AVG(gt) AS gt FROM events WHERE ${W()} AND ev = 'buy' GROUP BY item ORDER BY n DESC`),
+      q(`SELECT json_extract(data, '$.type') AS type, json_extract(data, '$.place') AS place, COUNT(*) AS n,
+           SUM(json_extract(data, '$.ok')) AS ok FROM events WHERE ${W()} AND ev = 'ad' GROUP BY type, place ORDER BY n DESC`),
+      q(`SELECT CASE WHEN json_extract(s.data, '$.touch') = 1 THEN 'телефон' ELSE 'ПК' END AS dev,
+           CASE WHEN ms < 3000 THEN 0 WHEN ms < 6000 THEN 1 WHEN ms < 10000 THEN 2 WHEN ms < 20000 THEN 3 ELSE 4 END AS b,
+           COUNT(*) AS n, AVG(ms) AS avg
+         FROM (SELECT sid, json_extract(data, '$.ms') AS ms FROM events WHERE ${W()} AND ev = 'ready') r
+         LEFT JOIN events s ON s.sid = r.sid AND s.ev = 'start' GROUP BY dev, b`),
+      q(`SELECT ev, COUNT(*) AS n, COUNT(DISTINCT uid) AS players FROM events
+           WHERE ${W()} AND ev IN ('boot_fail', 'gl_lost', 'faint', 'reset') GROUP BY ev`),
+      q(`SELECT country, COUNT(DISTINCT uid) AS players FROM events WHERE ${W()} GROUP BY country ORDER BY players DESC LIMIT 15`),
+      q(`SELECT ev, COUNT(*) AS n FROM events WHERE ${W()} GROUP BY ev ORDER BY n DESC`),
+      q(`SELECT ver, COUNT(DISTINCT sid) AS n, MAX(ts) AS last FROM events WHERE ts > ?1 AND ev = 'start'
+           GROUP BY ver ORDER BY last DESC LIMIT 8`, [Date.now() - 90 * 86_400_000]),
+    ]);
+
+    // --- плитки ---
+    const S = sum[0] ?? {};
+    const players = n(S.players);
+    const fresh = n(S.fresh);
+    const loadAll = load.reduce((a, r) => a + n(r.n), 0);
+    const loadAvg = loadAll ? load.reduce((a, r) => a + n(r.avg) * n(r.n), 0) / loadAll : 0;
+    const head = tiles([
+      ['Гравців', int(players), `нових: ${int(fresh)}`],
+      ['Сесій', int(n(S.sessions))],
+      ['Медіана сесії', med[0] ? mins(n(med[0].d)) : '—'],
+      ['Час гри на гравця', gt[0]?.n ? mins(n(gt[0].avg)) : '—', 'у середньому, за весь час'],
+      ['Завантаження', loadAll ? `${(loadAvg / 1000).toFixed(1)} с` : '—', 'до першого кадру'],
+    ]);
+
+    // --- по днях ---
+    const dailyHtml =
+      '<section><h2>По днях (UTC)</h2><p class="note">Сесія — одне відкриття гри. Новий гравець — ще не мав збереження.</p>' +
+      dayColumns(daily) +
+      details(
+        table(
+          ['День', 'Гравців', 'Сесій', 'Нових', 'Здач сміття', 'Покупок'],
+          daily.map((r) => [String(r.d), int(n(r.players)), int(n(r.sessions)), int(n(r.fresh)), int(n(r.delivers)), int(n(r.buys))]),
+        ),
+      ) +
+      '</section>';
+
+    // --- воронка ---
+    const F = fun[0] ?? {};
+    const steps = FUNNEL.map(([label], i) => ({ label, value: n(F[`s${i}`]) }));
+    const start = steps[0].value;
+    const funBars = steps.map((s, i) => ({
+      ...s,
+      note: i ? `${pct(s.value, start)} · від попер. ${pct(s.value, steps[i - 1].value)}` : '',
+    }));
+    const funnelHtml =
+      '<section><h2>Воронка нових гравців</h2><p class="note">Гравці, що вперше відкрили гру за період, і чи дійшли вони до кожного кроку (будь-коли після).</p>' +
+      hbars(funBars) +
+      details(table(['Крок', 'Гравців', 'Від старту', 'Від попереднього'], steps.map((s, i) => [s.label, int(s.value), pct(s.value, start), i ? pct(s.value, steps[i - 1].value) : '—']))) +
+      '</section>';
+
+    // --- туторіал ---
+    const tutMap = new Map(tut.map((r) => [String(r.step), n(r.n)]));
+    const tutOrder = [...TUT.filter((k) => tutMap.has(k)), ...[...tutMap.keys()].filter((k) => !TUT.includes(k))];
+    const tutHtml =
+      '<section><h2>Туторіал</h2><p class="note">Скільки нових гравців пройшли кожну підказку (у порядку гри). Різкий спад — місце, де гравці застрягають або кидають.</p>' +
+      hbars(tutOrder.map((k) => ({ label: k, value: tutMap.get(k)!, note: pct(tutMap.get(k)!, start) })), start || undefined) +
+      '</section>';
+
+    // --- тривалість сесій ---
+    const durLabels = ['< 1 хв', '1–5 хв', '5–15 хв', '15–30 хв', '30–60 хв', '60+ хв'];
+    const durMap = new Map(dur.map((r) => [n(r.b), n(r.n)]));
+    const durTotal = [...durMap.values()].reduce((a, b) => a + b, 0);
+    const durHtml =
+      '<section><h2>Тривалість сесії</h2><p class="note">Від першої до останньої події сесії.</p>' +
+      hbars(durLabels.map((label, i) => ({ label, value: durMap.get(i) ?? 0, note: pct(durMap.get(i) ?? 0, durTotal) }))) +
+      '</section>';
+
+    // --- де закінчують ---
+    const exitTotal = exits.reduce((a, r) => a + n(r.n), 0);
+    const exitHtml =
+      '<section><h2>Остання подія сесії</h2><p class="note">Що гравець зробив останнім перед тим, як закрити гру. «start» чи «ready» — пішов, не почавши грати.</p>' +
+      hbars(exits.map((r) => ({ label: `${r.ev} · ${SEA.get(String(r.region)) ?? r.region ?? '—'}`, value: n(r.n), note: pct(n(r.n), exitTotal) }))) +
+      '</section>';
+
+    // --- моря ---
+    const seaMap = new Map(seas.map((r) => [String(r.region), r]));
+    const seaRows = SEAS.filter(([id]) => seaMap.has(id)).map(([id, name]) => ({ name, r: seaMap.get(id)! }));
+    const seasHtml =
+      '<section><h2>Моря</h2><p class="note">Скільки гравців грали в кожному морі за період.</p>' +
+      hbars(seaRows.map(({ name, r }) => ({ label: name, value: n(r.players), note: pct(n(r.players), players) }))) +
+      details(
+        table(
+          ['Море', 'Гравців', 'Сесій', 'Здач', 'Покупок', 'Непритомностей', 'Очищено повністю'],
+          seaRows.map(({ name, r }) => [name, int(n(r.players)), int(n(r.sessions)), int(n(r.delivers)), int(n(r.buys)), int(n(r.faints)), int(n(r.wins))]),
+        ),
+      ) +
+      '</section>';
+
+    // --- покупки й реклама ---
+    const buysHtml =
+      '<section><h2>Покупки</h2>' +
+      hbars(buys.map((r) => ({ label: String(r.item), value: n(r.n), note: n(r.ad) ? `за рекламу: ${int(n(r.ad))}` : '' }))) +
+      details(
+        table(
+          ['Що', 'Разів', 'За рекламу', 'Сер. ціна', 'Сер. час гри'],
+          buys.map((r) => [String(r.item), int(n(r.n)), int(n(r.ad)), int(n(r.cost)), mins(n(r.gt))]),
+        ),
+      ) +
+      '</section>';
+    const adsHtml =
+      '<section><h2>Реклама</h2><p class="note">Досмотрено — реклама завершилась успішно (для rewarded — гравець отримав нагороду).</p>' +
+      hbars(ads.map((r) => ({ label: `${r.type} · ${r.place}`, value: n(r.n), note: `досмотрено ${pct(n(r.ok), n(r.n))}` }))) +
+      '</section>';
+
+    // --- завантаження ---
+    const loadLabels = ['< 3 с', '3–6 с', '6–10 с', '10–20 с', '20+ с'];
+    const loadHtml =
+      '<section><h2>Завантаження до першого кадру</h2>' +
+      ['ПК', 'телефон']
+        .map((dev) => {
+          const rows = load.filter((r) => r.dev === dev);
+          const total = rows.reduce((a, r) => a + n(r.n), 0);
+          if (!total) return '';
+          const avg = rows.reduce((a, r) => a + n(r.avg) * n(r.n), 0) / total;
+          const by = new Map(rows.map((r) => [n(r.b), n(r.n)]));
+          return `<h3>${dev} · у середньому ${(avg / 1000).toFixed(1)} с</h3>` + hbars(loadLabels.map((label, i) => ({ label, value: by.get(i) ?? 0, note: pct(by.get(i) ?? 0, total) })));
+        })
+        .join('') +
+      (load.length ? '' : '<p class="empty">Даних ще немає</p>') +
+      '</section>';
+
+    // --- решта ---
+    const probNames: Record<string, string> = { boot_fail: 'Гра не завантажилась', gl_lost: 'Втрачено WebGL', faint: 'Непритомність', reset: 'Почали заново' };
+    const miscHtml =
+      '<section><h2>Проблеми й скидання</h2><p class="note">Помилки коду — у Sentry.</p>' +
+      table(['Подія', 'Разів', 'Гравців'], probs.map((r) => [probNames[String(r.ev)] ?? String(r.ev), int(n(r.n)), int(n(r.players))])) +
+      '</section><section><h2>Країни</h2>' +
+      hbars(countries.map((r) => ({ label: String(r.country ?? '—'), value: n(r.players), note: pct(n(r.players), players) }))) +
+      '</section><section><h2>Усі події</h2>' +
+      table(['Подія', 'Разів'], all.map((r) => [String(r.ev), int(n(r.n))])) +
+      '</section>';
+
+    // --- навігація ---
+    const link = (d: number, x: string, label: string) =>
+      d === days && x === ver ? `<b>${esc(label)}</b>` : `<a href="?days=${d}${x ? '&v=' + encodeURIComponent(x) : ''}">${esc(label)}</a>`;
+    const nav =
+      `<nav>Період: ${[1, 7, 30, 90].map((d) => link(d, ver, `${d} дн.`)).join('')}</nav>` +
+      `<nav>Збірка: ${link(days, '', 'усі')}${versions.map((r) => link(days, String(r.ver), `${r.ver} (${int(n(r.n))})`)).join('')}</nav>`;
+
+    body = nav + head + dailyHtml + funnelHtml + tutHtml + durHtml + exitHtml + seasHtml + buysHtml + adsHtml + loadHtml + miscHtml;
+  } catch (e) {
+    body = `<p>Не вдалося отримати дані: ${esc(e instanceof Error ? e.message : e)}</p>`;
+  }
+  const html = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Clean the Ocean · аналітика</title><style>${STYLE}</style></head>
+<body><main><h1>Clean the Ocean · аналітика</h1>${body}</main></body></html>`;
+  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}

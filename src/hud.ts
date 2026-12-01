@@ -1,4 +1,11 @@
+import { iconize, noEmoji } from './emoji';
 import { L } from './i18n';
+import { view } from './view';
+
+/** Розміри магазину — ті самі, що в style.css (.shop, .cards, .card). */
+const SHOP_MAX_W = 720;
+const CARD_MIN_W = 96;
+const CARD_GAP = 8;
 
 export type ShopTab = 'gear' | 'helpers' | 'boat' | 'map';
 
@@ -10,9 +17,14 @@ export interface Card {
   /** buy — можна натиснути; ad — монет бракує, але можна за рекламу; off — бракує монет; done — інформаційна; locked — ще закрито. */
   state: 'buy' | 'ad' | 'off' | 'done' | 'locked';
   pips?: [number, number];
+  /** Суфікс класу іконки gi-… (див. style.css). */
+  icon?: string;
+  /** Ціна в монетах: перед price малюється монета. */
+  coin?: boolean;
 }
 
 export interface LogEntry {
+  id: string;
   name: string;
   desc: string;
   found: boolean;
@@ -47,24 +59,23 @@ export class Hud {
       'beforeend',
       `<div class="hud">
         <div class="top">
-          <div class="o2"><div class="o2-fill"></div><span>O₂</span></div>
-          <div class="stats"><span class="coins"></span><span class="cargo"></span><span class="lift"></span><span class="lamp"></span><span class="depth"></span></div>
+          <i class="gi gi-up-oxygen o2-ic"></i><div class="o2"><div class="o2-fill"></div><span>O₂</span></div>
+          <div class="stats"><span class="coins"><i class="gi gi-coin"></i><b class="coins-v"></b></span><span class="cargo"><i class="gi gi-up-cargo"></i><b class="cargo-v"></b></span><span class="lift"><i class="gi gi-up-lift"></i><b class="lift-v"></b></span><span class="lamp"><i class="gi gi-up-lamp"></i><b class="lamp-v"></b></span><span class="depth"><i class="gi gi-depth"></i><b class="depth-v"></b></span></div>
           <div class="tools">
-            <button class="icon" data-act="log" aria-label="log">📖</button>
-            <button class="icon mute" data-act="mute" aria-label="sound">🔊</button>
+            <button class="icon" data-act="log" aria-label="log"><i class="gi gi-log"></i></button>
+            <button class="icon mute" data-act="mute" aria-label="sound"><i class="gi gi-sound"></i></button>
           </div>
         </div>
         <div class="zone"><span class="zone-name"></span><div class="bar"><div class="zone-fill"></div></div></div>
-        <div class="toasts"></div>
+        <div class="feed"><div class="coach"></div><div class="toasts"></div></div>
         <div class="action"><span class="action-label"></span><div class="bar"><div class="action-fill"></div></div></div>
-        <button class="tow" data-act="tow"><span>🐬</span><small class="tow-label"></small></button>
-        <button class="adnet" data-act="adnet"><span>🧲</span><b class="adnet-title"></b><small class="adnet-label"></small></button>
+        <button class="tow" data-act="tow"><span><i class="gi gi-dolphin"></i></span><small class="tow-label"></small></button>
         <div class="shop">
           <div class="tabs">
-            <button data-act="tab:gear">${L.tabs.gear}</button>
-            <button data-act="tab:helpers">${L.tabs.helpers}</button>
-            <button data-act="tab:boat">${L.tabs.boat}</button>
-            <button data-act="tab:map">${L.tabs.map}</button>
+            <button data-act="tab:gear"><i class="gi gi-up-oxygen"></i>${L.tabs.gear}</button>
+            <button data-act="tab:helpers"><i class="gi gi-turtle"></i>${L.tabs.helpers}</button>
+            <button data-act="tab:boat"><i class="gi gi-boat"></i>${L.tabs.boat}</button>
+            <button data-act="tab:map"><i class="gi gi-map"></i>${L.tabs.map}</button>
           </div>
           <div class="cards"></div>
         </div>
@@ -78,8 +89,8 @@ export class Hud {
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
     for (const k of [
-      'o2', 'o2-fill', 'coins', 'cargo', 'lift', 'lamp', 'depth', 'mute', 'zone-name', 'zone-fill', 'toasts', 'action', 'action-label',
-      'action-fill', 'tow', 'tow-label', 'adnet', 'adnet-title', 'adnet-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'dialog-modal', 'dialog-panel',
+      'o2', 'o2-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
+      'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'dialog-modal', 'dialog-panel',
       'flash', 'fade', 'fps', 'debug',
     ]) {
       this.el[k] = hud.querySelector<HTMLElement>(`.${k}`)!;
@@ -98,6 +109,11 @@ export class Hud {
     hud.addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement).closest('button, .panel, .shop')) e.stopPropagation();
     });
+  }
+
+  /** Місце для підказок туторіалу (src/coach.ts) — над повідомленнями. */
+  get coachEl(): HTMLElement {
+    return this.el.coach;
   }
 
   private text(el: HTMLElement, s: string): void {
@@ -126,10 +142,10 @@ export class Hud {
       c.classList.add('bump');
     }
     this.lastCoins = coins;
-    this.text(this.el.coins, `💰 ${coins}`);
-    this.text(this.el.cargo, `🎒 ${used}/${cap}`);
+    this.text(this.el['coins-v'], String(coins));
+    this.text(this.el['cargo-v'], `${used}/${cap}`);
     this.el.cargo.classList.toggle('full', used >= cap);
-    this.text(this.el.depth, depth);
+    this.text(this.el['depth-v'], depth);
   }
 
   /** Надувні мішки: скільки лишилось на це пірнання; null — сховати (у регіоні немає важкого сміття). */
@@ -137,7 +153,7 @@ export class Hud {
     const el = this.el.lift;
     el.hidden = left === null;
     if (left === null) return;
-    this.text(el, `🎈 ${left}/${max}`);
+    this.text(this.el['lift-v'], `${left}/${max}`);
     el.classList.toggle('full', max > 0 && left === 0);
   }
 
@@ -146,7 +162,7 @@ export class Hud {
     const el = this.el.lamp;
     el.hidden = charge === null;
     if (charge === null) return;
-    this.text(el, `🔦 ${Math.ceil(charge * 100)}%`);
+    this.text(this.el['lamp-v'], `${Math.ceil(charge * 100)}%`);
     el.classList.toggle('low', charge < 0.25);
   }
 
@@ -156,13 +172,13 @@ export class Hud {
   }
 
   setMuted(m: boolean): void {
-    this.text(this.el.mute, m ? '🔇' : '🔊');
+    this.el.mute.classList.toggle('off', m);
   }
 
   toast(msg: string, sec = 2.4, kind = ''): void {
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
-    el.textContent = msg;
+    el.innerHTML = iconize(esc(msg));
     this.el.toasts.appendChild(el);
     requestAnimationFrame(() => el.classList.add('on'));
     this.toasts.push({ el, time: sec });
@@ -173,7 +189,7 @@ export class Hud {
   setAction(label: string | null, progress = 0): void {
     this.el.action.classList.toggle('on', label !== null);
     if (label === null) return;
-    this.text(this.el['action-label'], label);
+    this.html(this.el['action-label'], iconize(esc(label)));
     this.el['action-fill'].style.transform = `scaleX(${progress.toFixed(3)})`;
   }
 
@@ -187,16 +203,6 @@ export class Hud {
     this.text(this.el['tow-label'], state > 0 ? `${Math.ceil(state)}` : state === 0 ? hint : '');
   }
 
-  /** null — сховати; 0 — можна подивитись рекламу; >0 — секунд дії автосітки. */
-  setAdNet(state: number | null, title: string, ready: string): void {
-    const b = this.el.adnet as HTMLButtonElement;
-    b.classList.toggle('on', state !== null);
-    if (state === null) return;
-    b.disabled = state > 0;
-    b.classList.toggle('active', state > 0);
-    this.text(this.el['adnet-title'], title);
-    this.text(this.el['adnet-label'], state > 0 ? `${Math.ceil(state)} с` : ready);
-  }
 
   showShop(on: boolean): void {
     if (on && !this.shopOn) this.refreshShop();
@@ -209,6 +215,10 @@ export class Hud {
       b.classList.toggle('sel', b.dataset.act === `tab:${this.tab}`);
     }
     const cards = this.shopCards(this.tab);
+    // Без прокрутки: усі картки видно одразу. Не влазять в один ряд — два рівні ряди (9 карток → 5 + 4)
+    const fit = Math.max(1, Math.floor((Math.min(view.w * 0.96, SHOP_MAX_W) + CARD_GAP) / (CARD_MIN_W + CARD_GAP)));
+    const rows = Math.ceil(cards.length / fit);
+    this.el.cards.style.setProperty('--cols', String(Math.max(1, Math.ceil(cards.length / rows))));
     this.html(
       this.el.cards,
       cards
@@ -217,7 +227,7 @@ export class Hud {
             ? `<span class="pips">${'<i class="f"></i>'.repeat(c.pips[0])}${'<i></i>'.repeat(c.pips[1] - c.pips[0])}</span>`
             : '';
           return `<button class="card ${c.state}" data-act="${c.act}" ${c.state === 'buy' || c.state === 'ad' ? '' : 'disabled'}>
-            <b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${esc(c.price)}</em></button>`;
+            ${c.icon ? `<i class="gi gi-${c.icon}"></i>` : ''}<b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${c.coin ? '<i class="gi gi-coin"></i>' : c.state === 'locked' ? '<i class="gi gi-lock"></i>' : c.state === 'done' ? '<i class="gi gi-check"></i>' : c.state === 'ad' ? '<i class="gi gi-ad"></i>' : ''}<span>${c.state === 'ad' ? esc(noEmoji(c.price)) : iconize(esc(c.price))}</span></em></button>`;
         })
         .join(''),
     );
@@ -235,25 +245,26 @@ export class Hud {
     const g = entries
       .map(
         (e) =>
-          `<div class="entry ${e.found ? 'found' : ''}"><i style="background:${e.found ? e.color : '#2a3c48'}"></i><div><b>${esc(e.name)}</b><small>${esc(e.desc)}</small><span>${esc(e.zone)}</span></div></div>`,
+          `<div class="entry ${e.found ? 'found' : ''}"><div class="pt" style="--c:${e.color}"><i class="gi gi-sp-${e.id}"></i></div><div><b>${esc(e.name)}</b><small>${esc(e.desc)}</small><span>${esc(e.zone)}</span></div></div>`,
       )
       .join('');
     this.html(
       this.el['log-panel'],
-      `<div class="head"><h2>${esc(L.logTitle)}</h2><button class="icon" data-act="close">✕</button></div>
+      `<div class="head"><h2>${esc(L.logTitle)}</h2><button class="icon" data-act="close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
        <div class="log-zones">${z}</div>
        <div class="log-grid">${g}</div>
        <div class="foot"><span>${esc(found)}</span><button class="danger" data-act="reset">${esc(resetLabel)}</button></div>`,
     );
   }
 
-  showDialog(open: boolean, title = '', text = '', buttons: DialogButton[] = []): void {
+  /** icon — суфікс gi-… для великої іконки над заголовком. */
+  showDialog(open: boolean, title = '', text = '', buttons: DialogButton[] = [], icon = ''): void {
     this.el['dialog-modal'].classList.toggle('on', open);
     if (!open) return;
     this.html(
       this.el['dialog-panel'],
-      `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="btns">${buttons
-        .map((b) => `<button class="${b.primary ? 'primary' : ''}" data-act="${b.act}">${esc(b.label)}</button>`)
+      `${icon ? `<div class="hero"><i class="gi gi-${icon}"></i></div>` : ''}<h2>${iconize(esc(icon ? noEmoji(title) : title))}</h2><p>${iconize(esc(text))}</p><div class="btns">${buttons
+        .map((b) => `<button class="${b.primary ? 'primary' : ''}" data-act="${b.act}">${iconize(esc(b.label))}</button>`)
         .join('')}</div>`,
     );
   }

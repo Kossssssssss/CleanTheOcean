@@ -1,273 +1,44 @@
-import type { SpeciesId, UpgradeId } from './config';
+import en, { type Dict } from './lang/en';
 
-const uk = {
-  title: 'Clean the Ocean',
-  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс', harbor: 'Гавань', trench: 'Глибоководна западина' },
-  zones: {
-    bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
-    reef: ['Лагуна', 'Кораловий сад', 'Рифова стіна', 'Синя прірва'],
-    kelp: ['Скелястий берег', 'Ламінарієвий ліс', 'Кам’яні гряди', 'Холодна глибина'],
-    harbor: ['Причал', 'Фарватер', 'Затонулий корабель', 'Портова западина'],
-    trench: ['Край шельфу', 'Каньйон', 'Сутінкова зона', 'Безодня'],
-  },
-  zoneClean: '{zone} · чисто {pct}%',
-  depth: '{n} м',
-  hintKeys: 'Пливи над дном: WASD · камера — мишкою (Esc — курсор) · колесо — зум',
-  clickToLook: '🖱 Клацни по грі, щоб керувати камерою мишкою',
-  hintTouch: 'Ліва половина екрана — плисти над дном, права — повертати камеру',
-  padMove: 'Пливи',
-  hintGoal: 'Збирай сміття з дна й неси до кошика під човном ⚓',
-  hintClick: 'Наведи приціл на сміття й клацни, щоб підібрати (або E поруч)',
-  hintTap: 'Торкнись сміття, щоб підібрати',
-  autoNetDesc: 'Сама збирає сміття довкола',
-  adNet: 'Автосітка',
-  adNetReady: '📺 {n} с',
-  adNetOn: 'Автосітка працює {n} с! 🧲',
-  adFree: '📺 Даром',
-  adFail: 'Реклама зараз недоступна',
-  hintShop: 'Біля кошика можна купити покращення, зокрема автосітку',
-  bagFull: 'Мішок повний — до кошика!',
-  lowO2: 'Мало кисню!',
-  delivered: '+{n} 💰 сміття здано',
-  milestone: '{zone} {pct}% — {text} +{n} 💰',
-  milestoneText: ['', 'корали оживають', 'повертаються риби', 'вода прозорішає', 'зону очищено! 🎉'],
-  newSpecies: 'Новий вид: {name}! +{n} 💰',
-  sting: 'Медуза! −кисень',
-  cutting: '✂️ Ріжу сітку…',
-  rescuedTurtle: 'Черепаху врятовано! Тепер вона сама возить сміття 🐢',
-  rescuedDolphin: 'Дельфіна врятовано! Він дотягне тебе до човна 🐬',
-  cleanersBack: 'Риби-прибиральники повернулись! Найми їх на човні 🐟',
-  anchorReady: 'Човен можна перевести далі — вкладка «Човен» ⚓',
-  boatMoved: 'Човен на якорі: {zone}',
-  faintTitle: 'Кисень скінчився!',
-  faintText: 'Ти загубив улов на {n} 💰',
-  faintKeep: '📺 Повернути улов',
-  faintToast: 'Кисень скінчився! Улов загублено',
-  ok: 'Гаразд',
-  tabs: { gear: 'Спорядження', helpers: 'Помічники', boat: 'Човен', map: 'Карта' },
-  upgrades: {
-    oxygen: ['Балон', '+8 с кисню'],
-    cargo: ['Мішок', '+3 місця'],
-    speed: ['Ласти', '+12% швидкості'],
-    magnet: ['Автосітка', '+0.5 м радіусу'],
-    suit: ['Гідрокостюм', 'Менше холоду: кисень довше'],
-    lift: ['Надувні мішки', '+1 мішок на пірнання: піднімають авто й контейнери'],
-    sprayer: ['Розпилювач', 'Розчиняє нафтові плями швидше й здалеку'],
-    lamp: ['Ліхтар', 'Довше світить і далі видно сміття'],
-    deep: ['Глибоководний балон', 'На глибині кисень тратиться повільніше'],
-  } as Record<UpgradeId, [string, string]>,
-  max: 'MAX',
-  cleanerDesc: 'Шукають дрібне сміття і несуть тобі',
-  cleanerLocked: 'Повернуться при чистоті Мілини 30%',
-  turtleDesc: 'Самі возять сміття до кошика',
-  netLocked: 'Врятуй із сітки: {zone}',
-  dolphinDesc: 'Буксирує до кошика (Пробіл)',
-  owned: 'Є',
-  anchorHere: 'Тут',
-  anchorGo: 'Плисти',
-  anchorNeed: '{zone}: чисто {pct}%',
-  towReady: 'Пробіл',
-  logTitle: 'Журнал океану',
-  logFound: 'Види: {a}/{b}',
-  logHintClean: 'Повернеться, коли {zone} — чисто {pct}%',
-  logHintNet: 'Заплутаний у сітці: {zone}',
-  unknown: '???',
-  reset: 'Почати заново',
-  resetConfirm: 'Точно? Натисни ще раз',
-  winTitle: '{region} — чисто! 🐋',
-  regionClean: 'Чисто {pct}%',
-  regionNew: 'Ще не досліджено',
-  regionOpened: 'Відкрито нове море: {region}! Вкладка «Карта» 🗺',
-  regionWelcome: '{region}! Сміття тут дорожче: ×{mul} 💰',
-  coldHint: 'Вода крижана — кисень тратиться швидше. Купи гідрокостюм 🥶',
-  rescuedSeal: 'Тюленя врятовано! 🦭',
-  harborHint: 'Тут важке сміття й нафта: купи надувні мішки й розпилювач 🎈',
-  needLift: 'Надто важке! Потрібні надувні мішки — купи на човні 🎈',
-  needBags: 'Бракує мішків (авто — 1, контейнер — 2). Поповни на човні 🎈',
-  needSprayer: 'Нафтова пляма! Потрібен розпилювач — купи на човні',
-  attaching: '🎈 Кріплю мішок…',
-  spraying: '💨 Розпилюю абсорбент…',
-  lifted: 'Підняли на поверхню! +{n} 💰',
-  oilCleaned: 'Нафтову пляму розчинено! +{n} 💰',
-  inOil: 'Нафта! Пливеш повільніше',
-  wreckHint: 'Трюм затонулого корабля. Шукай прохід далі — у носі хтось заплутався!',
-  darkHint: 'Що глибше, то темніше. Ліхтар світить, поки є заряд, — заряджається біля кошика 🔦',
-  lampLow: 'Ліхтар сідає — час до кошика! 🔦',
-  lampEmpty: 'Ліхтар розрядився! Сміття видно лише поруч',
-  whaleHint: 'Світні морські пера ведуть униз, до безодні. Там хтось великий кличе на допомогу…',
-  whaleTitle: 'Кит на волі! 🐋',
-  whaleText: 'Кит заплутався в сітці на самому дні западини, і ти його звільнив. Найглибше море пройдено — дочищай безодню!',
-  winText: 'Сміття: {n} · Види: {s}/{t} · Час: {time}',
-  winGo: 'Плавати далі',
-  species: {
-    sardine: ['Сардини', 'Великі зграї — ознака здорової мілини.'],
-    cleaner: ['Риби-прибиральники', 'Чистять інших риб, а тепер і дно.'],
-    clown: ['Риби-клоуни', 'Живуть серед коралів, тож їм потрібні живі рифи.'],
-    crab: ['Краби', 'Прибиральники дна, що бігають боком.'],
-    tang: ['Риби-хірурги', 'Яскраво-сині зграї над рифом.'],
-    parrot: ['Риби-папуги', 'Гризуть водорості й роблять білий пісок.'],
-    turtle: ['Морські черепахи', 'Часто плутають пакети з медузами.'],
-    ray: ['Скати', 'Ширяють над дном, мов птахи.'],
-    dolphin: ['Дельфін', 'Розумний і грайливий друг.'],
-    tuna: ['Тунці', 'Швидкі мандрівники відкритого моря.'],
-    lantern: ['Риби-ліхтарики', 'Світяться в темряві глибин.'],
-    sunfish: ['Риба-місяць', 'Найважча кісткова риба у світі.'],
-    whale: ['Горбатий кит', 'Повертається лише в найчистіші води.'],
-    seahorse: ['Морські коники', 'Тримаються хвостом за корали; малят виношують татусі.'],
-    moray: ['Мурени', 'Ховаються в щілинах рифу — не чіпай, кусаються!'],
-    shark: ['Рифові акули', 'Сором’язливі мисливці, що бережуть риф здоровим.'],
-    manta: ['Манта', 'Найбільший скат: крила до 7 метрів. Пливе лише в чисту воду.'],
-    urchin: ['Морські їжаки', 'Їдять ламінарію; видри тримають їх під контролем.'],
-    otter: ['Морські видри', 'Сплять на спині, тримаючись лапками, щоб не віднесло.'],
-    seal: ['Тюлені', 'Часто заплутуються в загублених сітках.'],
-    octopus: ['Восьминоги', 'Відкривають банки й ховаються в мушлях; змінюють колір за мить.'],
-    starfish: ['Морські зірки', 'Відрощують утрачені промені.'],
-    conger: ['Морські вугри', 'Оселяються в затонулих кораблях і полюють уночі.'],
-    glowjelly: ['Світні медузи', 'Спалахують синім світлом, щоб налякати хижака.'],
-    squid: ['Кальмари', 'Пливуть реактивно, виштовхуючи воду; знизу світяться, щоб їх не було видно на тлі поверхні.'],
-    angler: ['Риби-вудильники', 'Світний вогник на «вудці» приманює здобич просто до пащі.'],
-  } as Record<SpeciesId, [string, string]>,
-};
+export type { Dict };
 
-type Dict = typeof uk;
+/**
+ * 20 мов. Англійська вбудована в бандл (запасна), решта — окремі файли src/lang/*.ts,
+ * Vite робить із кожного окремий chunk, і завантажується лише потрібний.
+ */
+export const LANGS = ['en', 'uk', 'ru', 'es', 'pt', 'fr', 'de', 'it', 'pl', 'tr', 'nl', 'ro', 'cs', 'id', 'vi', 'th', 'ja', 'ko', 'zh', 'ar'] as const;
+export type Lang = (typeof LANGS)[number];
 
-const en: Dict = {
-  title: 'Clean the Ocean',
-  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor', trench: 'Deep Trench' },
-  zones: {
-    bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
-    reef: ['Lagoon', 'Coral Garden', 'Reef Wall', 'Blue Drop-off'],
-    kelp: ['Rocky Shore', 'Kelp Forest', 'Boulder Ridges', 'Cold Deep'],
-    harbor: ['The Pier', 'Shipping Lane', 'Shipwreck', 'Harbor Trench'],
-    trench: ['Shelf Edge', 'Canyon', 'Twilight Zone', 'The Abyss'],
-  },
-  zoneClean: '{zone} · {pct}% clean',
-  depth: '{n} m',
-  hintKeys: 'Swim along the seabed: WASD · camera: mouse (Esc frees the cursor) · wheel: zoom',
-  clickToLook: '🖱 Click the game to control the camera with the mouse',
-  hintTouch: 'Left half of the screen swims along the seabed, right half turns the camera',
-  padMove: 'Swim',
-  hintGoal: 'Collect trash from the seabed and bring it to the basket under the boat ⚓',
-  hintClick: 'Aim at trash and click to pick it up (or press E next to it)',
-  hintTap: 'Tap trash to pick it up',
-  autoNetDesc: 'Collects nearby trash for you',
-  adNet: 'Auto-net',
-  adNetReady: '📺 {n} s',
-  adNetOn: 'Auto-net active for {n} s! 🧲',
-  adFree: '📺 Free',
-  adFail: 'No ad available right now',
-  hintShop: 'Buy upgrades at the basket — including an auto-net',
-  bagFull: 'Bag full — back to the basket!',
-  lowO2: 'Low oxygen!',
-  delivered: '+{n} 💰 trash delivered',
-  milestone: '{zone} {pct}% — {text} +{n} 💰',
-  milestoneText: ['', 'corals are reviving', 'fish are returning', 'the water is clearing', 'zone cleaned! 🎉'],
-  newSpecies: 'New species: {name}! +{n} 💰',
-  sting: 'Jellyfish sting! −O₂',
-  cutting: '✂️ Cutting the net…',
-  rescuedTurtle: 'Turtle rescued! It will haul trash for you 🐢',
-  rescuedDolphin: 'Dolphin rescued! It can tow you to the boat 🐬',
-  cleanersBack: 'Cleaner fish are back! Hire them at the boat 🐟',
-  anchorReady: 'The boat can move further out — see the Boat tab ⚓',
-  boatMoved: 'Boat anchored: {zone}',
-  faintTitle: 'Out of oxygen!',
-  faintText: 'You dropped a haul worth {n} 💰',
-  faintKeep: '📺 Keep the haul',
-  faintToast: 'Out of oxygen! Haul lost',
-  ok: 'OK',
-  tabs: { gear: 'Gear', helpers: 'Helpers', boat: 'Boat', map: 'Map' },
-  upgrades: {
-    oxygen: ['Tank', '+8 s of air'],
-    cargo: ['Bag', '+3 slots'],
-    speed: ['Fins', '+12% speed'],
-    magnet: ['Auto-net', '+0.5 m reach'],
-    suit: ['Wetsuit', 'Less cold: air lasts longer'],
-    lift: ['Lift bags', '+1 bag per dive: raise cars and containers'],
-    sprayer: ['Sprayer', 'Dissolves oil slicks faster and from further away'],
-    lamp: ['Lamp', 'Shines longer and lights up trash further away'],
-    deep: ['Deep-sea tank', 'Air lasts longer at depth'],
-  },
-  max: 'MAX',
-  cleanerDesc: 'Find small trash and bring it to you',
-  cleanerLocked: 'Return when the Shallows are 30% clean',
-  turtleDesc: 'Haul trash to the basket by themselves',
-  netLocked: 'Rescue from a net: {zone}',
-  dolphinDesc: 'Tows you to the basket (Space)',
-  owned: 'Yes',
-  anchorHere: 'Here',
-  anchorGo: 'Sail',
-  anchorNeed: '{zone}: {pct}% clean',
-  towReady: 'Space',
-  logTitle: 'Ocean Log',
-  logFound: 'Species: {a}/{b}',
-  logHintClean: 'Returns when {zone} is {pct}% clean',
-  logHintNet: 'Tangled in a net: {zone}',
-  unknown: '???',
-  reset: 'Start over',
-  resetConfirm: 'Sure? Tap again',
-  winTitle: '{region} is clean! 🐋',
-  regionClean: '{pct}% clean',
-  regionNew: 'Unexplored',
-  regionOpened: 'New sea unlocked: {region}! See the Map tab 🗺',
-  regionWelcome: '{region}! Trash is worth more here: ×{mul} 💰',
-  coldHint: 'The water is freezing — air runs out faster. Buy a wetsuit 🥶',
-  rescuedSeal: 'Seal rescued! 🦭',
-  harborHint: 'Heavy junk and oil here: buy lift bags and a sprayer 🎈',
-  needLift: 'Too heavy! You need lift bags — buy them at the boat 🎈',
-  needBags: 'Not enough bags (car — 1, container — 2). Refill at the boat 🎈',
-  needSprayer: 'Oil slick! You need a sprayer — buy one at the boat',
-  attaching: '🎈 Attaching a lift bag…',
-  spraying: '💨 Spraying absorbent…',
-  lifted: 'Raised to the surface! +{n} 💰',
-  oilCleaned: 'Oil slick dissolved! +{n} 💰',
-  inOil: 'Oil! You swim slower',
-  wreckHint: 'Inside the shipwreck. Find the way through — someone is tangled in the bow!',
-  darkHint: 'The deeper, the darker. Your lamp shines while it has charge — it recharges at the basket 🔦',
-  lampLow: 'Lamp running low — back to the basket! 🔦',
-  lampEmpty: 'Lamp is out! You can only spot trash close by',
-  whaleHint: 'Glowing sea pens lead down to the abyss. Something big down there needs help…',
-  whaleTitle: 'The whale is free! 🐋',
-  whaleText: 'The whale was tangled in a net at the very bottom of the trench, and you set it free. The deepest sea is conquered — now finish cleaning the abyss!',
-  winText: 'Trash: {n} · Species: {s}/{t} · Time: {time}',
-  winGo: 'Keep swimming',
-  species: {
-    sardine: ['Sardines', 'Big schools mean healthy shallows.'],
-    cleaner: ['Cleaner wrasse', 'They clean other fish — and now the seabed too.'],
-    clown: ['Clownfish', 'They need living corals to call home.'],
-    crab: ['Crabs', 'Sideways-walking seabed janitors.'],
-    tang: ['Blue tangs', 'Bright blue schools above the reef.'],
-    parrot: ['Parrotfish', 'They munch algae and make white sand.'],
-    turtle: ['Sea turtles', 'They often mistake plastic bags for jellyfish.'],
-    ray: ['Rays', 'They glide over the seabed like birds.'],
-    dolphin: ['Dolphin', 'A clever, playful friend.'],
-    tuna: ['Tuna', 'Fast travellers of the open sea.'],
-    lantern: ['Lanternfish', 'They glow in the dark of the deep.'],
-    sunfish: ['Ocean sunfish', 'The heaviest bony fish in the world.'],
-    whale: ['Humpback whale', 'Returns only to the cleanest waters.'],
-    seahorse: ['Seahorses', 'Hold onto corals with their tails; dads carry the babies.'],
-    moray: ['Moray eels', 'Hide in reef crevices — hands off, they bite!'],
-    shark: ['Reef sharks', 'Shy hunters that keep the reef healthy.'],
-    manta: ['Manta ray', 'The largest ray, up to 7 m across. Visits only clear water.'],
-    urchin: ['Sea urchins', 'They graze on kelp; otters keep them in check.'],
-    otter: ['Sea otters', 'Sleep on their backs, holding paws so they don’t drift apart.'],
-    seal: ['Seals', 'Often get tangled in lost fishing nets.'],
-    octopus: ['Octopuses', 'They open jars, hide in shells and change colour in a blink.'],
-    starfish: ['Starfish', 'They regrow lost arms.'],
-    conger: ['Conger eels', 'They move into shipwrecks and hunt at night.'],
-    glowjelly: ['Glowing jellyfish', 'They flash blue light to startle predators.'],
-    squid: ['Squid', 'Jet-propelled swimmers; their glowing bellies hide them against the light from above.'],
-    angler: ['Anglerfish', 'A glowing lure on a “fishing rod” draws prey right into its jaws.'],
-  },
-};
+/** Поточна мова й тексти. `let` — після loadLang() усі модулі бачать нові значення. */
+export let lang: Lang = 'en';
+export let L: Dict = en;
 
-function detect(): 'uk' | 'en' {
-  const q = new URLSearchParams(location.search).get('lang');
-  const l = (q ?? navigator.language ?? 'en').toLowerCase();
-  return l.startsWith('uk') ? 'uk' : 'en';
+const loaders = import.meta.glob<{ default: Dict }>(['./lang/*.ts', '!./lang/en.ts']);
+
+/** Перша підтримувана мова зі списку локалей ('pt-BR' → pt, 'zh-TW' → zh); жодної — англійська. */
+export function pickLang(...locales: (string | null | undefined)[]): Lang {
+  for (const l of locales) {
+    if (!l) continue;
+    let code = l.toLowerCase().split(/[-_]/)[0];
+    if (code === 'in') code = 'id'; // старий код індонезійської
+    if ((LANGS as readonly string[]).includes(code)) return code as Lang;
+  }
+  return 'en';
 }
 
-export const lang = detect();
-export const L: Dict = lang === 'uk' ? uk : en;
+/** Завантажити тексти мови; не вдалося — лишається англійська. */
+export async function loadLang(code: Lang): Promise<void> {
+  if (code !== 'en') {
+    try {
+      L = (await loaders[`./lang/${code}.ts`]()).default;
+      lang = code;
+    } catch (e) {
+      console.warn(`Language "${code}" failed to load, using English`, e);
+    }
+  }
+  document.documentElement.lang = lang;
+  document.title = L.title;
+}
 
 export function fmt(s: string, p: Record<string, string | number>): string {
   return s.replace(/\{(\w+)\}/g, (_, k: string) => String(p[k] ?? ''));

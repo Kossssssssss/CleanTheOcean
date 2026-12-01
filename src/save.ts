@@ -67,6 +67,8 @@ export interface SaveData {
   delivered: number;
   time: number;
   tutorial: number;
+  /** Виконані кроки туторіалу й показані поради (src/tutorial.ts). */
+  tips: string[];
   regions: Partial<Record<RegionId, RegionSave>>;
 }
 
@@ -98,6 +100,7 @@ export function defaultSave(): SaveData {
     delivered: 0,
     time: 0,
     tutorial: 0,
+    tips: [],
     regions: { bay: defaultRegionSave('bay') },
   };
 }
@@ -156,6 +159,7 @@ export function loadSave(): SaveData | null {
   for (const [id, r] of Object.entries(d.regions ?? {})) {
     s.regions[id as RegionId] = id in REGIONS ? normalizeRegion(id as RegionId, r as RawSave) : (r as RegionSave);
   }
+  if (!Array.isArray(s.tips)) s.tips = [];
   if (!REGION_IDS.includes(s.region)) s.region = 'bay';
   regionSave(s, s.region);
   return s;

@@ -1,3 +1,4 @@
+import { iconize } from './emoji';
 import { toView, view } from './view';
 
 const RADIUS = 60;
@@ -29,6 +30,7 @@ export class Input {
   private lookDownT = 0;
   private lookMoved = false;
   private readonly lockHint: HTMLDivElement;
+  private lockHintText = '';
   enabled = true;
   /** Чи можна зараз захопити курсор (не на паузі, не в діалозі). Ставить main.ts. */
   canLock = true;
@@ -285,7 +287,7 @@ export class Input {
 
   /** Підказка «клацни, щоб керувати камерою»; null — сховати. */
   setLockHint(text: string | null): void {
-    if (text !== null && this.lockHint.textContent !== text) this.lockHint.textContent = text;
+    if (text !== null && this.lockHintText !== text) this.lockHint.innerHTML = iconize((this.lockHintText = text));
     this.lockHint.classList.toggle('on', text !== null);
   }
 

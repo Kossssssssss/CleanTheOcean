@@ -1,0 +1,19 @@
+{
+  // Збірка гри (dist) + аналітика (/api/e → D1). Залити: npm run build, потім npx wrangler deploy
+  "name": "clean-the-ocean",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-27",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/report"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "clean-the-ocean",
+      "database_id": "4f209480-15fa-460c-83e1-962423f4f637"
+    }
+  ],
+  "observability": { "enabled": true }
+}

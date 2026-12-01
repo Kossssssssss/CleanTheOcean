@@ -1,3 +1,4 @@
+import '@fontsource-variable/nunito';
 import './style.css';
 import * as THREE from 'three';
 import {
@@ -17,7 +18,6 @@ import {
   speciesBonus,
   statsFor,
   HAND,
-  AD_NET,
   AD_UPGRADE,
   DOLPHIN,
   SALVAGE,
@@ -35,7 +35,7 @@ import {
   type UpgradeId,
   clamp,
 } from './config';
-import { L, fmt, lang } from './i18n';
+import { L, fmt, loadLang, pickLang } from './i18n';
 import { platform } from './platform';
 import { audio } from './audio';
 import { clearSave, defaultSave, loadSave, regionSave, writeSave } from './save';
@@ -58,9 +58,10 @@ import { collideRocks, rockTop } from './rocks';
 import { updateView, view } from './view';
 import { cullInstances } from './cull';
 import { Lamp, darknessAt } from './dark';
-
-document.documentElement.lang = lang;
-document.title = L.title;
+import { Coach, ICON } from './coach';
+import { tutorialSteps } from './tutorial';
+import { telemetry } from './telemetry';
+import { initSentry, reportError } from './sentry';
 
 /** Debug-оверлей з таймером по зонах: завжди в dev, у збірці — з параметром ?debug. */
 const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
@@ -71,12 +72,19 @@ void platform
   .init()
   .catch(() => undefined)
   .then(() => {
+    telemetry.init({ plat: platform.env, getItem: (k) => platform.getItem(k), setItem: (k, v) => platform.setItem(k, v) });
+    initSentry({ uid: telemetry.uid, sid: telemetry.sid, env: platform.env, tags: () => ({ region: telemetry.region() }) });
     platform.loadingStart();
-    return loadModels();
+    // Мова: ?lang= (для тестів) → мова гравця на CrazyGames → мова браузера → англійська
+    const code = pickLang(new URLSearchParams(location.search).get('lang'), platform.locale(), ...navigator.languages);
+    return Promise.all([loadLang(code), loadModels()]);
   })
   .then(start)
   .catch((e: unknown) => {
     console.error(e);
+    reportError(e);
+    telemetry.track('boot_fail', { msg: String(e).slice(0, 200) });
+    telemetry.flush();
     const el = document.getElementById('loading');
     if (el) el.textContent = 'Failed to load the game. Please reload.';
   });
@@ -137,6 +145,17 @@ function start(): void {
 
   // ---------- стан ----------
   const fresh = S.time === 0 && S.delivered === 0;
+  telemetry.context(() => ({ region: REGION.id, gt: S.time }));
+  telemetry.track('start', {
+    new: fresh,
+    lang: document.documentElement.lang || null,
+    touch: isTouch,
+    w: innerWidth,
+    h: innerHeight,
+    coins: S.coins,
+    seas: REGION_IDS.filter((id) => S.regions[id]).length,
+  });
+  renderer.domElement.addEventListener('webglcontextlost', () => telemetry.track('gl_lost'));
   const species = new Set<SpeciesId>(RS.species);
   /** Скільки видів поточного регіону вже знайдено. */
   const foundHere = () => SPECIES.filter((sp) => species.has(sp.id)).length;
@@ -194,10 +213,6 @@ function start(): void {
   }
   diver.place(0, ANCHORS[RS.anchor].z + 2.5);
   helpers.setCleaners(S.cleaners, diver.pos);
-  if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id], mul: REGION.valueMul }), 4.5, 'good');
-  if (firstVisit && REGION.cold > 0) hud.toast(L.coldHint, 6, 'warn');
-  if (firstVisit && salvage.any) hud.toast(L.harborHint, 6, 'warn');
-  if (firstVisit && lamp) hud.toast(L.darkHint, 7, 'warn');
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
@@ -241,6 +256,7 @@ function start(): void {
   function travel(id: RegionId): void {
     if (id === REGION.id || !regionOpen(id) || modal) return audio.play('deny');
     deliverCargo();
+    telemetry.track('travel', { to: id });
     S.region = id;
     regionSave(S, id);
     save();
@@ -249,7 +265,10 @@ function start(): void {
     hud.showShop(false);
     hud.setFade(1);
     audio.play('buy');
-    void platform.midgame().finally(() => location.reload());
+    void platform.midgame('travel').finally(() => {
+      telemetry.flush();
+      location.reload();
+    });
   }
 
   // ---------- магазин ----------
@@ -258,12 +277,12 @@ function start(): void {
   /** Замість ціни, на яку бракує монет, — рівень за рекламу (після першої здачі сміття, не частіше за AD_UPGRADE.cooldown). */
   const adOffer = () => platform.rewardedAvailable && adUpgradeWait <= 0 && S.tutorial >= 2 && !adPlaying;
   /** Картка покупки: є монети — купити; бракує — реклама, якщо можна. */
-  const priced = (act: string, cost: number): Pick<Card, 'act' | 'price' | 'state'> =>
+  const priced = (act: string, cost: number): Pick<Card, 'act' | 'price' | 'state' | 'coin'> =>
     S.coins >= cost
-      ? { act, price: `💰 ${cost}`, state: 'buy' }
+      ? { act, price: String(cost), coin: true, state: 'buy' }
       : adOffer()
         ? { act: `ad:${act}`, price: L.adFree, state: 'ad' }
-        : { act, price: `💰 ${cost}`, state: 'off' };
+        : { act, price: String(cost), coin: true, state: 'off' };
 
   hud.shopCards = (tab: ShopTab): Card[] => {
     if (tab === 'gear') {
@@ -275,6 +294,7 @@ function start(): void {
         const [name, desc] = L.upgrades[u.id];
         return {
           title: name,
+          icon: `up-${u.id}`,
           desc: u.id === 'magnet' && lvl === 0 ? L.autoNetDesc : desc,
           ...(max ? { act: `buy:${u.id}`, price: L.max, state: 'done' } : priced(`buy:${u.id}`, upgradeCost(u, lvl))),
           pips: [lvl, cap],
@@ -288,7 +308,8 @@ function start(): void {
       const netZone = (a: Animal) => netWhere(a) ?? '';
       return [
         {
-          title: `🐟 ${S.cleaners}/${CLEANERS.max}`,
+          title: `${S.cleaners}/${CLEANERS.max}`,
+          icon: 'cleaner',
           desc: L.species.cleaner[0],
           ...(!cleanerOk
             ? { act: 'cleaner', price: L.cleanerLocked, state: 'locked' }
@@ -298,14 +319,16 @@ function start(): void {
         },
         {
           act: 'turtle',
-          title: `🐢 ${helpers.turtleCount}/${turtles}`,
+          title: `${helpers.turtleCount}/${turtles}`,
+          icon: 'turtle',
           desc: L.turtleDesc,
           price: helpers.turtleCount >= turtles || !netWhere('turtle') ? L.max : fmt(L.netLocked, { zone: netZone('turtle') }),
           state: helpers.turtleCount > 0 ? 'done' : 'locked',
         },
         {
           act: 'dolphin',
-          title: '🐬',
+          title: L.species.dolphin[0],
+          icon: 'dolphin',
           desc: L.dolphinDesc,
           price: helpers.hasDolphin ? L.owned : fmt(L.netLocked, { zone: netZone('dolphin') }),
           state: helpers.hasDolphin ? 'done' : 'locked',
@@ -314,17 +337,17 @@ function start(): void {
     }
     if (tab === 'map') {
       return REGION_IDS.map((id): Card => {
-        const title = `🗺 ${L.regions[id]}`;
+        const title = L.regions[id];
         const desc = S.regions[id] ? fmt(L.regionClean, { pct: Math.round(regionClean(id) * 100) }) : L.regionNew;
         if (id === REGION.id) return { act: `region:${id}`, title, desc, price: L.anchorHere, state: 'done' };
         if (regionOpen(id)) return { act: `region:${id}`, title, desc, price: L.anchorGo, state: 'buy' };
         const u = REGIONS[id].unlock!;
         const need = fmt(L.anchorNeed, { zone: L.regions[u.region], pct: Math.round(u.clean * 100) });
         return { act: `region:${id}`, title, desc, price: need, state: 'locked' };
-      });
+      }).map((c) => ({ ...c, icon: 'map' }));
     }
     return ANCHORS.map((a, i): Card => {
-      const title = `⚓ ${zoneName(bandOf(a.z))}`;
+      const title = zoneName(bandOf(a.z));
       const desc = fmt(L.depth, { n: a.z });
       if (i === RS.anchor) return { act: `anchor:${i}`, title, desc, price: L.anchorHere, state: 'done' };
       if (i <= RS.anchorsOwned) return { act: `anchor:${i}`, title, desc, price: L.anchorGo, state: 'buy' };
@@ -333,8 +356,8 @@ function start(): void {
         const need = fmt(L.anchorNeed, { zone: zoneName(a.needBand), pct: Math.round(a.needClean * 100) });
         return { act: `anchor:${i}`, title, desc, price: need, state: 'locked' };
       }
-      return { act: `anchor:${i}`, title, desc, price: `💰 ${a.cost}`, state: S.coins >= a.cost ? 'buy' : 'off' };
-    });
+      return { act: `anchor:${i}`, title, desc, price: String(a.cost), coin: true, state: S.coins >= a.cost ? 'buy' : 'off' };
+    }).map((c) => ({ ...c, icon: 'anchor' }));
   };
 
   function buyUpgrade(id: UpgradeId, free = false): void {
@@ -348,6 +371,7 @@ function start(): void {
     battery = stats.lamp;
     bags = S.levels.lift;
     audio.play('buy');
+    telemetry.track('buy', { item: id, lvl: S.levels[id], cost, ad: free });
     markDirty();
   }
 
@@ -358,6 +382,7 @@ function start(): void {
     S.cleaners++;
     helpers.setCleaners(S.cleaners, diver.pos);
     audio.play('buy');
+    telemetry.track('buy', { item: 'cleaner', lvl: S.cleaners, cost, ad: free });
     markDirty();
   }
 
@@ -365,7 +390,7 @@ function start(): void {
   function adUpgrade(act: string): void {
     if (!adOffer()) return audio.play('deny');
     adUpgradeWait = AD_UPGRADE.cooldown; // кнопки реклами ховаються одразу — двічі не натиснеш
-    void platform.rewarded().then((ok) => {
+    void platform.rewarded('upgrade').then((ok) => {
       if (!ok) {
         adUpgradeWait = 15;
         hud.toast(L.adFail, 2.5, 'warn');
@@ -383,6 +408,7 @@ function start(): void {
       S.coins -= a.cost;
       RS.anchorsOwned = i;
       audio.play('buy');
+      telemetry.track('anchor_buy', { i, cost: a.cost });
     }
     RS.anchor = i;
     deliverCargo();
@@ -397,7 +423,7 @@ function start(): void {
     fadeIn = 0.6;
     hud.toast(fmt(L.boatMoved, { zone: zoneName(bandOf(a.z)) }), 2.5);
     save();
-    void platform.midgame();
+    void platform.midgame('anchor');
   }
 
   // ---------- журнал ----------
@@ -415,6 +441,7 @@ function start(): void {
           ? fmt(L.logHintNet, { zone: zoneName(sp.band) })
           : fmt(L.logHintClean, { zone: zoneName(sp.band), pct: Math.round(sp.at * 100) });
       return {
+        id: sp.id,
         name: found ? name : L.unknown,
         desc: found ? desc : hint,
         found,
@@ -445,27 +472,20 @@ function start(): void {
     } else if (act === 'close') closeModal();
     else if (act === 'mute') toggleMute();
     else if (act === 'tow') tryTow();
-    else if (act === 'adnet') {
-      if (netBoost > 0 || modal || adPlaying) return;
-      void platform.rewarded().then((ok) => {
-        if (!ok) return;
-        netBoost = AD_NET.seconds;
-        hud.toast(fmt(L.adNetOn, { n: AD_NET.seconds }), 3, 'good');
-        audio.play('buy');
-      });
-    }
     else if (act === 'reset') {
       if (!resetArmed) {
         resetArmed = true;
         renderLog();
       } else {
         resetting = true;
+        telemetry.track('reset');
+        telemetry.flush();
         clearSave();
         location.reload();
       }
     } else if (act === 'faint:keep') {
       hud.showDialog(false);
-      void platform.rewarded().then((ok) => {
+      void platform.rewarded('faint').then((ok) => {
         if (ok) {
           const gain = deliverItems(lostHaul);
           hud.toast(fmt(L.delivered, { n: gain }), 2.5, 'good');
@@ -478,7 +498,6 @@ function start(): void {
       trash.restore(lostHaul);
       lostHaul = [];
       closeModal();
-      void platform.midgame();
     } else if (act === 'win:ok') closeModal();
     if (act.startsWith('tab:')) audio.play('click');
     hud.refreshShop();
@@ -495,6 +514,7 @@ function start(): void {
     // Усередині корабля буксир упирався б у стінки
     if (modal || faint > 0 || atBase || !helpers.canTow() || inWreck(diver.pos.x, diver.pos.z)) return;
     helpers.startTow();
+    tows++;
     audio.play('click');
   }
 
@@ -533,6 +553,7 @@ function start(): void {
 
   function deliverCargo(): void {
     if (!cargo.length) return;
+    const n = cargo.length;
     const gain = deliverItems(cargo, 'diver');
     cargo.length = 0;
     fullWarned = false;
@@ -540,21 +561,20 @@ function start(): void {
     audio.play('suck');
     audio.play('deliver');
     bubbles.emit(world.intake, 14, 0.8);
-    if (S.tutorial < 2) {
-      S.tutorial = 2;
-      hud.toast(L.hintShop, 3.5);
-    }
+    deliveries++;
+    telemetry.track('deliver', { n, coins: gain, total: S.delivered });
+    if (S.tutorial < 2) S.tutorial = 2;
   }
 
   function discover(sp: SpeciesDef): void {
     if (species.has(sp.id)) return;
     species.add(sp.id);
+    telemetry.track('species', { id: sp.id });
     life.reveal(sp.id, diver.pos);
     const bonus = speciesBonus(sp.band);
     S.coins += bonus;
     hud.toast(fmt(L.newSpecies, { name: L.species[sp.id][0], n: bonus }), 3.2, 'good');
     audio.play('discover');
-    if (sp.id === 'cleaner') hud.toast(L.cleanersBack, 4);
     markDirty();
   }
 
@@ -572,6 +592,7 @@ function start(): void {
       while (RS.milestones[i] < q) {
         const m = ++RS.milestones[i];
         const bonus = milestoneBonus(i, m);
+        telemetry.track('milestone', { zone: i, pct: m * 25 });
         S.coins += bonus;
         hud.toast(fmt(L.milestone, { zone: zoneName(i), pct: m * 25, text: L.milestoneText[m], n: bonus }), 3);
         if (m === 4) {
@@ -594,22 +615,16 @@ function start(): void {
       RS.clean = clean;
       markDirty();
     }
-    // Відкрилось нове море
+    // Відкрилось нове море (підказку з вкладкою «Карта» показує туторіал)
     for (const id of REGION_IDS) {
       if (S.regions[id] || S.mapNotified.includes(id) || !regionOpen(id)) continue;
       S.mapNotified.push(id);
-      hud.toast(fmt(L.regionOpened, { region: L.regions[id] }), 5, 'good');
       audio.play('discover');
-      markDirty();
-    }
-    const next = RS.anchorsOwned + 1;
-    if (next < ANCHORS.length && next > RS.anchorNotified && bands[ANCHORS[next].needBand] >= ANCHORS[next].needClean) {
-      RS.anchorNotified = next;
-      hud.toast(L.anchorReady, 4);
       markDirty();
     }
     if (!RS.won && bands.every((b) => b >= 1)) {
       RS.won = true;
+      telemetry.track('win', { delivered: S.delivered });
       save();
       platform.happytime();
       audio.play('rescue');
@@ -618,7 +633,7 @@ function start(): void {
       modal = 'win';
       hud.showDialog(true, fmt(L.winTitle, { region: L.regions[REGION.id] }), fmt(L.winText, { n: S.delivered, s: foundHere(), t: SPECIES.length, time }), [
         { act: 'win:ok', label: L.winGo, primary: true },
-      ]);
+      ], 'party');
     }
     hud.refreshShop();
   }
@@ -629,6 +644,7 @@ function start(): void {
     nets.setRescued(i);
     S.coins += netBonus();
     const animal = NETS[i].animal;
+    telemetry.track('rescue', { animal });
     if (animal === 'turtle') {
       helpers.addTurtle(p);
       hud.toast(L.rescuedTurtle, 4, 'good');
@@ -644,7 +660,7 @@ function start(): void {
     // Фінал западини: кит вільний
     if (animal === 'whale' && !modal) {
       modal = 'win';
-      hud.showDialog(true, L.whaleTitle, L.whaleText, [{ act: 'win:ok', label: L.winGo, primary: true }]);
+      hud.showDialog(true, L.whaleTitle, L.whaleText, [{ act: 'win:ok', label: L.winGo, primary: true }], 'sp-whale');
     }
   }
 
@@ -739,6 +755,7 @@ function start(): void {
     trash.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
     bubbles.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
     fx.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
+    hud.refreshShop(); // скільки карток магазину влазить у ряд
   }
   addEventListener('resize', resize);
   resize();
@@ -748,29 +765,83 @@ function start(): void {
   });
   addEventListener('pagehide', () => save());
 
-  // ---------- підказки ----------
-  if (fresh) {
-    hud.toast(isTouch ? L.hintTouch : L.hintKeys, 4);
-    hud.toast(isTouch ? L.hintTap : L.hintClick, 6);
-    hud.toast(L.hintGoal, 6);
-    S.tutorial = 1;
+  /** Ціна першого рівня автосітки за монети. */
+  const AUTONET_COST = upgradeCost(UPGRADES.find((u) => u.id === 'magnet')!, 0);
+
+  // ---------- туторіал: одна підказка за раз (src/tutorial.ts) ----------
+  /** Скільки метрів водолаз проплив сам, на скільки радіан повертали камеру, скільки разів здавали сміття. */
+  let swum = 0;
+  let looked = 0;
+  let deliveries = 0;
+  let tows = 0;
+  const coach = new Coach(hud.coachEl, S.tips);
+  coach.onDone = (id) => {
+    telemetry.track('tut', { step: id });
+    S.tips = [...coach.done];
+    markDirty();
+  };
+  const tutorial = tutorialSteps({
+    touch: isTouch,
+    locked: () => input.locked,
+    lockAvailable: () => input.lockAvailable,
+    swum: () => swum,
+    looked: () => looked,
+    picked: () => S.delivered + cargo.length,
+    deliveries: () => deliveries,
+    cargo: () => cargoUsed() / stats.cargo,
+    oxygen: () => oxygen / stats.oxygen,
+    coins: () => S.coins,
+    cheapest: () =>
+      Math.min(...UPGRADES.filter((u) => S.levels[u.id] < gearCap(u, gearTier())).map((u) => upgradeCost(u, S.levels[u.id]))),
+    bought: () => Object.values(S.levels).reduce((a, b) => a + b, 0) + S.cleaners,
+    atBase: () => atBase,
+    tab: () => hud.tab,
+    autonet: () => (S.levels.magnet > 0 ? null : AUTONET_COST),
+    cleanersBack: () => foundAnywhere('cleaner'),
+    cleaners: () => S.cleaners,
+    region: REGION.id,
+    anchors: ANCHORS.length,
+    anchorReady: (i) => i === RS.anchorsOwned + 1 && bands[ANCHORS[i].needBand] >= ANCHORS[i].needClean,
+    anchorOwned: (i) => RS.anchorsOwned >= i,
+    seaNew: (id) => id !== REGION.id && !S.regions[id] && regionOpen(id),
+    towReady: () => !atBase && faint <= 0 && helpers.canTow() && !inWreck(diver.pos.x, diver.pos.z),
+    tows: () => tows,
+  });
+  coach.add(...tutorial);
+  // Гравці зі старих збережень (до туторіалу) уже вміють плавати й купувати — вступ пропускаємо
+  if (S.tutorial >= 2 && !S.tips.length) for (const s of tutorial) if (s.core) coach.done.add(s.id);
+  S.tips = [...coach.done];
+  if (fresh) S.tutorial = 1;
+  if (firstVisit) {
+    const T = L.tut;
+    coach.tip(ICON.waves, fmt(T.welcome, { region: L.regions[REGION.id] }), 4.5, fmt(T.welcomeSub, { mul: REGION.valueMul }));
+    if (REGION.cold > 0) coach.tip(ICON.cold, T.cold, 6, T.coldSub);
+    if (salvage.any) coach.tip(ICON.balloon, T.harbor, 6, T.harborSub);
+    if (lamp) coach.tip(ICON.lamp, T.dark, 7, T.darkSub);
   }
 
   // ---------- стрілка ----------
   let arrowTarget: THREE.Vector3 | null = null;
   let arrowThink = 0;
   let arrowIsBase = false;
+  /** Туторіал «підбери сміття»: найближчий предмет обведено кільцем, до далекого веде стрілка. */
+  let tutorTrash: TrashItem | null = null;
   const nearestTmp = new THREE.Vector3();
   function updateArrow(dt: number, full: boolean): void {
     arrowThink -= dt;
     if (arrowThink <= 0) {
       arrowThink = 0.4;
       arrowTarget = null;
-      if (!atBase && faint <= 0) {
-        if (full || oxygen < stats.oxygen * 0.35 || (lampLit && battery < stats.lamp * 0.2)) {
+      const tut = coach.active?.arrow?.() ?? null;
+      tutorTrash = tut === 'trash' && faint <= 0 ? trash.nearestIdle(diver.pos, 40, freeSlots()) : null;
+      if (tutorTrash && Math.hypot(tutorTrash.pos.x - diver.pos.x, tutorTrash.pos.z - diver.pos.z) > HAND.reach + 0.5) {
+        arrowTarget = nearestTmp.copy(tutorTrash.pos);
+        arrowIsBase = false;
+      } else if (!atBase && faint <= 0) {
+        if (full || oxygen < stats.oxygen * 0.35 || (lampLit && battery < stats.lamp * 0.2) || tut === 'base') {
           arrowTarget = base;
           arrowIsBase = true;
-        } else {
+        } else if (!tutorTrash) {
           // Наприкінці зони допомагаємо знайти останнє сміття
           const b = bandOf(diver.pos.z);
           if (bands[b] >= 0.85) {
@@ -801,7 +872,6 @@ function start(): void {
   let hoverX = -1;
   let hoverY = -1;
   let hoverThink = 0;
-  let netBoost = 0;
   const proj = new THREE.Vector3();
   const marker = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.52, 32),
@@ -913,6 +983,8 @@ function start(): void {
   let exhale = 0;
   const mouth = new THREE.Vector3();
 
+  /** Де дельфін, коли водолаз у нього на спині. */
+  const seat = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
   function frame(dt: number): void {
     T += dt;
     WATER.time.value = T;
@@ -925,25 +997,27 @@ function start(): void {
 
     const towing = helpers.towing;
     input.enabled = !paused && faint <= 0 && !towing;
+    const yaw0 = camYaw;
+    const pitch0 = camPitch;
     const look = input.takeLook();
     if (look.x) camYaw = wrapAngle(camYaw - look.x * (isTouch ? 8 / view.w : 0.005));
     // Мишку вперед — дивимось вище, аж до поверхні води; на себе — згори на дно
     if (look.y) camPitch = clamp(camPitch + look.y * (isTouch ? 3 / view.h : 0.004), CAM_PITCH_MIN, CAM_PITCH_MAX);
     const turn = input.turn;
     if (turn && !paused) camYaw = wrapAngle(camYaw - turn * dt * 2);
+    looked += Math.abs(wrapAngle(camYaw - yaw0)) + Math.abs(camPitch - pitch0);
     const zoom = input.takeZoom();
     if (zoom) camDist = Math.min(14, Math.max(5, camDist + zoom * 0.005));
     const iv = input.vector;
     if (goTo && (goTo.state !== 'idle' || iv.x !== 0 || iv.y !== 0 || towing || paused || faint > 0)) goTo = null;
-    if (netBoost > 0 && !paused) netBoost = Math.max(0, netBoost - dt);
     if (adUpgradeWait > 0 && (adUpgradeWait -= dt) <= 0) hud.refreshShop();
-    const magnet = netBoost > 0 ? Math.max(stats.magnet, AD_NET.radius) : stats.magnet;
+    const magnet = stats.magnet;
     const autoTarget = towing ? base : goTo ? goTo.pos : null;
     const px = diver.pos.x;
     const pz = diver.pos.z;
     // У нафтовій плямі пливемо повільніше
     const swim = stats.speed * (inOil ? SALVAGE.oilSlow : 1);
-    diver.update(dt, worldMove(iv), swim, magnet, autoTarget, towing ? DOLPHIN.towSpeed : swim, netBoost > 0);
+    diver.update(dt, worldMove(iv), swim, magnet, autoTarget, towing ? DOLPHIN.towSpeed : swim, towing);
     // Крізь станцію не пропливаємо
     const scz = ANCHORS[RS.anchor].z;
     const sod = Math.hypot(diver.pos.x, diver.pos.z - scz);
@@ -957,16 +1031,19 @@ function start(): void {
     stuck = (walled || rocked) && goTo ? stuck + dt : 0;
     if (stuck > 1.2) goTo = null;
     const depth = Math.max(0, Math.round(-diver.pos.y));
+    const wasBase = atBase;
     atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;
+    if (wasBase && !atBase && !paused) telemetry.track('dive');
     if (towing && atBase) helpers.endTow();
     const live = !paused && faint <= 0;
+    if (live && (iv.x || iv.y)) swum += Math.hypot(diver.pos.x - px, diver.pos.z - pz);
 
     // Рука і автосітка водолаза
     if (goTo && live && inReach(goTo)) {
       if (!goTo.special) collect(goTo);
       goTo = null;
     }
-    const got = trash.update(dt, diver.pos, live ? magnet : 0, stats.cargo - cargoUsed());
+    const got = trash.update(dt, diver.pos, diver.vel, live ? magnet : 0, stats.cargo - cargoUsed());
     if (got.length) {
       cargo.push(...got);
       audio.play('pickup');
@@ -977,7 +1054,8 @@ function start(): void {
     if (!paused) {
       out.toDiver.length = 0;
       out.delivered.length = 0;
-      helpers.update(dt, { diver: diver.pos, diverVel: diver.vel, base, free: stats.cargo - cargoUsed() - trash.reserved, active: live && !atBase, trash }, out);
+      diver.seatOf(seat.pos, seat.quat);
+      helpers.update(dt, { diver: diver.pos, diverVel: diver.vel, base, free: stats.cargo - cargoUsed() - trash.reserved, active: live && !atBase, trash, seat }, out);
       if (out.toDiver.length) {
         cargo.push(...out.toDiver);
         audio.play('pickup');
@@ -1029,7 +1107,7 @@ function start(): void {
     inOil = sv.inOil;
     if (!wreckHinted && live && inWreck(diver.pos.x, diver.pos.z)) {
       wreckHinted = true;
-      hud.toast(L.wreckHint, 4.5);
+      coach.tip(ICON.wreck, L.tut.wreck, 5, L.tut.wreckSub);
     }
 
     // Медузи
@@ -1050,7 +1128,8 @@ function start(): void {
       lowWarned = false;
       bags = S.levels.lift;
       deliverCargo();
-    } else if (live && !towing) {
+    } else if (live) {
+      // На дельфіні кисень так само тратиться — просто до кошика він довозить швидше
       oxygen -= dt * oxygenDrain(depth, S.levels.suit, S.levels.deep);
       if (oxygen < stats.oxygen * 0.25 && !lowWarned) {
         lowWarned = true;
@@ -1060,7 +1139,9 @@ function start(): void {
         oxygen = 0;
         faint = 1.6;
         teleported = false;
+        helpers.endTow();
         lostHaul = cargo.splice(0);
+        telemetry.track('faint', { items: lostHaul.length, depth });
         trash.cancelFlying();
         helpers.dropCleaners(trash);
         fullWarned = false;
@@ -1089,7 +1170,7 @@ function start(): void {
     trash.setSight(diver.pos, sight);
     if (!whaleHinted && lamp && live && bandOf(diver.pos.z) >= 2 && NETS.some((n, i) => n.animal === 'whale' && !RS.rescued[i])) {
       whaleHinted = true;
-      hud.toast(L.whaleHint, 6);
+      coach.tip(ICON.down, L.tut.whale, 6, L.tut.whaleSub);
     }
 
     // Непритомність: затемнення → телепорт до кошика → світлішання
@@ -1108,7 +1189,7 @@ function start(): void {
           hud.showDialog(true, L.faintTitle, fmt(L.faintText, { n: value }), [
             { act: 'faint:keep', label: L.faintKeep, primary: true },
             { act: 'faint:ok', label: L.ok },
-          ]);
+          ], 'up-oxygen');
         } else {
           trash.restore(lostHaul);
           lostHaul = [];
@@ -1159,7 +1240,6 @@ function start(): void {
     const band = bandOf(diver.pos.z);
     hud.setZone(fmt(L.zoneClean, { zone: zoneName(band), pct: Math.round(bands[band] * 100) }), bands[band]);
     hud.setTow(helpers.hasDolphin ? (helpers.towing ? -1 : helpers.towCooldown) : null, L.towReady);
-    hud.setAdNet(platform.rewardedAvailable ? netBoost : null, L.adNet, fmt(L.adNetReady, { n: AD_NET.seconds }));
 
     // Підсвітка сміття під курсором і цілі, до якої пливемо
     hoverThink -= dt;
@@ -1173,7 +1253,8 @@ function start(): void {
       renderer.domElement.style.cursor = hovered ? 'pointer' : '';
     }
     if (hovered && hovered.state !== 'idle') hovered = null;
-    const mk = goTo ?? hovered;
+    if (tutorTrash && tutorTrash.state !== 'idle') tutorTrash = null;
+    const mk = goTo ?? hovered ?? tutorTrash;
     marker.visible = !!mk && live;
     if (mk) {
       marker.position.copy(mk.pos).setY(mk.pos.y + mk.height / 2);
@@ -1183,6 +1264,7 @@ function start(): void {
       markerMat.color.set(goTo ? 0xffd166 : inReach(mk) ? 0x8ff5a8 : 0xffffff);
     }
     hud.update(dt);
+    coach.update(dt, atBase, paused || faint > 0);
 
     sinceSave += dt;
     if (dirty && sinceSave > 2) save();
@@ -1281,6 +1363,7 @@ function start(): void {
     if (first) {
       first = false;
       platform.loadingStop();
+      telemetry.track('ready', { ms: Math.round(performance.now()), pr: renderer.getPixelRatio() });
     }
     fpsFrames++;
     fpsTime += dt;
@@ -1347,9 +1430,6 @@ function start(): void {
         set yaw(v: number) {
           camYaw = v;
           placeCamera(-1);
-        },
-        get netBoost() {
-          return netBoost;
         },
         /** Клацнути по предмету так, як це зробив би гравець. */
         tapItem(it: TrashItem) {

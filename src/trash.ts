@@ -220,8 +220,8 @@ export class TrashField {
     this.glintMat.uniforms.uSight.value = Math.min(sight, 1e4);
   }
 
-  /** Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. */
-  update(dt: number, diver: THREE.Vector3, radius: number, freeSlots: number): TrashItem[] {
+  /** Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. `diverVel` — швидкість водолаза. */
+  update(dt: number, diver: THREE.Vector3, diverVel: THREE.Vector3, radius: number, freeSlots: number): TrashItem[] {
     this.glintMat.uniforms.uTime.value += dt;
     this.t += dt;
     this.driftAll();
@@ -243,7 +243,9 @@ export class TrashField {
           this.onLeave(it);
         }
       } else if (it.state === 'flying') {
-        it.pos.lerp(diver, k);
+        // Летить разом із водолазом і ще наближається. Без цього на повній швидкості відставало б на v/7 м і не долітало,
+        // доки не загальмуєш: місця в мішку зайняті тим, що летить, нове не береться, а потім усе падає в мішок разом
+        it.pos.addScaledVector(diverVel, dt).lerp(diver, k);
         const d = it.pos.distanceTo(diver);
         if (d < 0.45) {
           this.handToDiver(it);

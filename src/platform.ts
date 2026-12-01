@@ -1,4 +1,5 @@
 // Обгортка над CrazyGames SDK v3. Без SDK (локально чи на іншому хостингу) усе працює через фолбеки.
+import { telemetry } from './telemetry';
 
 interface CrazySDK {
   init(): Promise<void>;
@@ -15,6 +16,10 @@ interface CrazySDK {
       type: 'midgame' | 'rewarded',
       cb: { adStarted?: () => void; adFinished?: () => void; adError?: (e: unknown) => void },
     ): void;
+  };
+  user?: {
+    /** Мова гравця на CrazyGames, напр. "en-US". */
+    systemInfo?: { locale?: string };
   };
   data?: {
     getItem(k: string): string | null;
@@ -36,7 +41,14 @@ let playing = false;
 let adPause: (paused: boolean) => void = () => {};
 let lastMidgame = performance.now();
 
-function requestAd(type: 'midgame' | 'rewarded'): Promise<boolean> {
+function requestAd(type: 'midgame' | 'rewarded', place: string): Promise<boolean> {
+  return showAd(type).then((ok) => {
+    telemetry.track('ad', { type, place, ok });
+    return ok;
+  });
+}
+
+function showAd(type: 'midgame' | 'rewarded'): Promise<boolean> {
   if (!sdk) {
     // У dev імітуємо успішну рекламу, щоб перевіряти флоу
     if (type === 'rewarded' && import.meta.env.DEV) return new Promise((r) => setTimeout(() => r(true), 400));
@@ -80,6 +92,24 @@ export const platform = {
     }
   },
 
+  /**
+   * Мова гравця з CrazyGames (systemInfo.locale, напр. "pt-BR"); без SDK — null. Читати після init().
+   * Лише на самому CrazyGames: локально (localhost) SDK віддає демо-дані з завжди "en-US" — тоді вирішує мова браузера.
+   */
+  locale(): string | null {
+    if (sdk?.environment !== 'crazygames') return null;
+    try {
+      return sdk.user?.systemInfo?.locale ?? null;
+    } catch {
+      return null;
+    }
+  },
+
+  /** Де запущено: crazygames (зокрема їхній QA/preview — local) чи будь-який інший хостинг. */
+  get env(): string {
+    return sdk ? (sdk.environment === 'crazygames' ? 'crazygames' : 'cg-local') : 'web';
+  },
+
   onAdPause(fn: (paused: boolean) => void): void {
     adPause = fn;
   },
@@ -107,16 +137,17 @@ export const platform = {
     return !!sdk || import.meta.env.DEV;
   },
 
-  rewarded(): Promise<boolean> {
-    return requestAd('rewarded');
+  /** `place` — де показали (для аналітики): faint, upgrade… */
+  rewarded(place: string): Promise<boolean> {
+    return requestAd('rewarded', place);
   },
 
   /** Звичайна реклама в природних паузах, не частіше ніж раз на 2.5 хв. */
-  midgame(): Promise<void> {
+  midgame(place: string): Promise<void> {
     const now = performance.now();
     if (!sdk || now - lastMidgame < MIDGAME_GAP) return Promise.resolve();
     lastMidgame = now;
-    return requestAd('midgame').then(() => undefined);
+    return requestAd('midgame', place).then(() => undefined);
   },
 
   getItem(k: string): string | null {
