@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WORLD, BAND_COUNT, REGION, bandOf, type TrashSpawn } from './config';
 import { heightAt } from './world';
-import { model } from './assets';
+import { glows, model } from './assets';
 import { modelMaterial } from './water';
 import { clearOf } from './wreck';
 import { CulledMesh } from './cull';
@@ -38,6 +38,8 @@ const STATS: Record<string, TrashStats> = {
   trash_line: { slots: 1, value: 2, float: 0.5 },
   trash_buoy: { slots: 1, value: 2, float: 0.9 },
   trash_crate: { slots: 2, value: 4, float: 0 },
+  trash_trap: { slots: 2, value: 5, float: 0 },
+  trash_lightstick: { slots: 1, value: 2, float: 0.3 },
   heavy_car: { slots: 0, value: 10, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
   heavy_container: { slots: 0, value: 14, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
   oil_slick: { slots: 0, value: 8, float: 1, clean: 3, special: 'oil', size: 1, radius: 1.5, height: 0 },
@@ -85,13 +87,17 @@ attribute float aPhase;
 attribute float aAlive;
 uniform float uTime;
 uniform float uScale;
+uniform vec3 uDiver;
+uniform float uSight;
 varying float vA;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float dist = max(-mv.z, 0.1);
   float tw = 0.5 + 0.5 * sin(uTime * 2.2 + aPhase);
   tw = tw * tw * tw;
-  vA = aAlive * (0.35 + 0.65 * tw) * (1.0 - smoothstep(24.0, 42.0, dist));
+  // У темряві відблиски видно лише там, куди дістає світло (див. setSight)
+  float sight = 1.0 - smoothstep(uSight * 0.75, uSight, distance(position.xz, uDiver.xz));
+  vA = aAlive * (0.35 + 0.65 * tw) * (1.0 - smoothstep(24.0, 42.0, dist)) * sight;
   gl_PointSize = uScale * (0.55 + 0.6 * tw) * aAlive / dist;
   gl_Position = projectionMatrix * mv;
 }`;
@@ -163,7 +169,9 @@ export class TrashField {
       e.set((rand() - 0.5) * 0.1, rand() * Math.PI * 2, (rand() - 0.5) * 0.1);
       this.add(kind, home, s.z, e, drift, perKind);
     }
-    const mat = modelMaterial({ caustics: true }, { emissive: 0x2a2a2a });
+    // Світлові палички з ярусного лову світяться самі — їх видно й у темряві
+    const glow = this.kinds.some((k) => glows(k.model));
+    const mat = modelMaterial({ caustics: true, ...(glow ? { glow: 1.4 } : {}) }, { emissive: 0x2a2a2a });
     const oilMat = modelMaterial({ caustics: false }, { transparent: true, opacity: 0.9 });
     this.kinds.forEach((k, i) => {
       const m = new CulledMesh(model(k.model), k.special === 'oil' ? oilMat : mat, perKind[i]);
@@ -192,7 +200,7 @@ export class TrashField {
     this.glintMat = new THREE.ShaderMaterial({
       vertexShader: GLINT_VERT,
       fragmentShader: GLINT_FRAG,
-      uniforms: { uTime: { value: 0 }, uScale: { value: 400 } },
+      uniforms: { uTime: { value: 0 }, uScale: { value: 400 }, uDiver: { value: new THREE.Vector3() }, uSight: { value: 1e4 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -235,6 +243,12 @@ export class TrashField {
   /** Розмір відблиску в пікселях на відстані 1 м. */
   setViewport(heightPx: number, fovDeg: number): void {
     this.glintMat.uniforms.uScale.value = (0.55 * heightPx) / (2 * Math.tan((fovDeg * Math.PI) / 360));
+  }
+
+  /** Як далеко від водолаза видно сміття (у темряві — куди світить ліхтар). */
+  setSight(diver: THREE.Vector3, sight: number): void {
+    this.glintMat.uniforms.uDiver.value.copy(diver);
+    this.glintMat.uniforms.uSight.value = Math.min(sight, 1e4);
   }
 
   /** Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. */

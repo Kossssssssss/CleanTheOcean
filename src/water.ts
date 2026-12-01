@@ -122,6 +122,8 @@ export interface PatchOpts {
   len?: number;
   /** Для flap: з якої |x| починають рухатись крила/ласти. */
   x0?: number;
+  /** Сила світіння граней з атрибутом glow (див. assets.ts): світні тварини й сміття видно в темряві. */
+  glow?: number;
 }
 
 const SWIM_GLSL: Record<Swim, string> = {
@@ -163,6 +165,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
     sh.uniforms.uSwFreq = { value: o.freq ?? 8 };
     sh.uniforms.uSwLen = { value: o.len ?? 0.6 };
     sh.uniforms.uSwX0 = { value: o.x0 ?? 0 };
+    if (o.glow) sh.uniforms.uGlow = { value: o.glow };
     if (lowQuality) sh.defines = { ...sh.defines, CAUSTIC_LQ: '' };
 
     let vs = sh.vertexShader;
@@ -175,8 +178,10 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
       uniform float uSwLen;
       uniform float uSwX0;
       varying vec3 vCWorld;
-      varying float vCUp;`,
+      varying float vCUp;
+      ${o.glow ? 'attribute float glow; varying float vGlow;' : ''}`,
     );
+    if (o.glow) vs = vs.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGlow = glow;');
     if (o.swim) {
       vs = vs.replace(
         '#include <begin_vertex>',
@@ -205,6 +210,11 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
     );
     sh.vertexShader = vs;
 
+    if (o.glow) {
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uGlow;\nvarying float vGlow;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * uGlow;');
+    }
     if (o.caustics) {
       sh.fragmentShader = sh.fragmentShader
         .replace(

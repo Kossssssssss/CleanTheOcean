@@ -4,11 +4,25 @@ import { heightAt } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
 
-const CUT_TIME = 2;
-const CUT_RADIUS = 3.2;
+/** Як виглядає кожна тварина в сітці. Кит — фінал западини: сітка втричі більша, різати довше. */
+interface Look {
+  model: string;
+  mat: THREE.Material;
+  scale: number;
+  /** Висота тварини над дном, м. */
+  y: number;
+  /** Масштаб сітки. */
+  net: number;
+  /** Звідки можна різати (м від центру) і скільки секунд. */
+  cut: number;
+  time: number;
+  /** Наскільки сильно смикається. */
+  shake: number;
+}
 
 interface NetObj {
   def: NetDef;
+  look: Look;
   group: THREE.Group;
   animal: THREE.Mesh;
   marker: THREE.Sprite;
@@ -36,10 +50,13 @@ export class Nets {
     const turtleMat = modelMaterial({ caustics: true, swim: 'flap', amp: 0.25, freq: 6, len: 0.5, x0: 0.4 });
     const dolphinMat = modelMaterial({ caustics: true, swim: 'body', amp: 0.2, freq: 7, len: 1.35 });
     const sealMat = modelMaterial({ caustics: true, swim: 'body', amp: 0.18, freq: 6, len: 0.9 });
-    const LOOK = {
-      turtle: { model: 'turtle', mat: turtleMat, scale: 1 },
-      dolphin: { model: 'dolphin', mat: dolphinMat, scale: 0.9 },
-      seal: { model: 'seal', mat: sealMat, scale: 1 },
+    const whaleMat = modelMaterial({ caustics: true, swim: 'body', amp: 0.35, freq: 2.2, len: 5 });
+    const small = { y: 1.2, net: 1, cut: 3.2, time: 2, shake: 1 };
+    const LOOK: Record<NetDef['animal'], Look> = {
+      turtle: { model: 'turtle', mat: turtleMat, scale: 1, ...small },
+      dolphin: { model: 'dolphin', mat: dolphinMat, scale: 0.9, ...small },
+      seal: { model: 'seal', mat: sealMat, scale: 1, ...small },
+      whale: { model: 'whale', mat: whaleMat, scale: 0.8, y: 3.4, net: 3.2, cut: 7, time: 6, shake: 0.3 },
     };
     const markerMat = new THREE.SpriteMaterial({ map: markerTexture(), fog: false, depthTest: false, transparent: true });
 
@@ -50,17 +67,18 @@ export class Nets {
       group.rotation.y = Math.PI + (i % 2 ? 0.3 : -0.3);
       const net = new THREE.Mesh(model('ghost_net'), netMat);
       const look = LOOK[def.animal];
+      net.scale.setScalar(look.net);
       const animal = new THREE.Mesh(model(look.model), look.mat);
-      animal.position.set(0, 1.2, 0.45);
+      animal.position.set(0, look.y, 0.45 * look.net);
       animal.rotation.order = 'YXZ';
       animal.scale.setScalar(look.scale);
       const marker = new THREE.Sprite(markerMat.clone());
-      marker.position.set(0, 4.3, 0);
+      marker.position.set(0, 3.1 + 1.2 * look.net, 0);
       marker.scale.setScalar(1.5);
       marker.renderOrder = 5;
       group.add(net, animal, marker);
       scene.add(group);
-      this.nets.push({ def, group, animal, marker, floorY, progress: 0, rescued: false });
+      this.nets.push({ def, look, group, animal, marker, floorY, progress: 0, rescued: false });
     });
   }
 
@@ -82,18 +100,19 @@ export class Nets {
     this.nets.forEach((n, i) => {
       if (n.rescued) return;
       // Тварина смикається, намагаючись вирватись
-      n.animal.rotation.set(Math.sin(this.t * 5 + i) * 0.15, Math.PI / 2 + Math.sin(this.t * 3 + i) * 0.25, Math.sin(this.t * 7) * 0.3);
+      const sh = n.look.shake;
+      n.animal.rotation.set(Math.sin(this.t * 5 + i) * 0.15 * sh, Math.PI / 2 + Math.sin(this.t * 3 + i) * 0.25 * sh, Math.sin(this.t * 7) * 0.3 * sh);
       n.group.rotation.x = Math.sin(this.t * 0.8 + i) * 0.04;
 
       const dist = Math.hypot(cam.x - n.def.x, cam.z - n.def.z);
       const fade = Math.min(smooth(6, 10, dist), 1 - smooth(55, 70, dist));
       (n.marker.material as THREE.SpriteMaterial).opacity = fade * (0.75 + 0.25 * Math.sin(this.t * 4));
-      n.marker.position.y = 4.3 + Math.sin(this.t * 2 + i) * 0.2;
+      n.marker.position.y = 3.1 + 1.2 * n.look.net + Math.sin(this.t * 2 + i) * 0.2;
 
       const near =
-        active && Math.hypot(diver.x - n.def.x, diver.z - n.def.z) < CUT_RADIUS && Math.abs(diver.y - (n.floorY + 1.4)) < 3;
+        active && Math.hypot(diver.x - n.def.x, diver.z - n.def.z) < n.look.cut && Math.abs(diver.y - (n.floorY + 1.4)) < 3;
       if (near) {
-        n.progress = Math.min(1, n.progress + dt / CUT_TIME);
+        n.progress = Math.min(1, n.progress + dt / n.look.time);
         r.cutting = i;
         r.progress = n.progress;
         if (n.progress >= 1) {

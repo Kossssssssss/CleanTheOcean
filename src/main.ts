@@ -20,6 +20,7 @@ import {
   AD_NET,
   DOLPHIN,
   SALVAGE,
+  LAMP,
   upgradeCost,
   type SpeciesDef,
   type SpeciesId,
@@ -53,6 +54,7 @@ import { Salvage } from './salvage';
 import { clearOf, collide, inWreck } from './wreck';
 import { updateView, view } from './view';
 import { cullInstances } from './cull';
+import { Lamp, darknessAt } from './dark';
 
 document.documentElement.lang = lang;
 document.title = L.title;
@@ -111,6 +113,8 @@ function start(): void {
   const diver = new Diver(scene);
   const bubbles = new Bubbles(scene);
   const salvage = new Salvage(scene, trash, bubbles);
+  // Западина: ліхтар водолаза (у морях без темряви його немає взагалі — і зайвих світел у шейдерах теж)
+  const lamp = REGION.dark ? new Lamp(scene) : null;
   const input = new Input(renderer.domElement, app);
   input.setLabel(L.padMove);
   const hud = new Hud(app);
@@ -150,6 +154,13 @@ function start(): void {
   let wreckHinted = false;
   /** Скільки секунд водолаз упирається в стінку, пливучи до цілі. */
   let stuck = 0;
+  /** Западина: заряд ліхтаря (с), темрява 0…1 і як далеко від водолаза видно сміття (м). */
+  let battery = stats.lamp;
+  let dark = 0;
+  let lampLit = false;
+  let lampWarned = false;
+  let sight = Infinity;
+  let whaleHinted = false;
   let modal: 'log' | 'faint' | 'win' | null = null;
   let adPlaying = false;
   let resetArmed = false;
@@ -179,6 +190,7 @@ function start(): void {
   if (firstVisit) hud.toast(fmt(L.regionWelcome, { region: L.regions[REGION.id], mul: REGION.valueMul }), 4.5, 'good');
   if (firstVisit && REGION.cold > 0) hud.toast(L.coldHint, 6, 'warn');
   if (firstVisit && salvage.any) hud.toast(L.harborHint, 6, 'warn');
+  if (firstVisit && lamp) hud.toast(L.darkHint, 7, 'warn');
   audio.setMuted(S.muted);
   hud.setMuted(S.muted);
 
@@ -316,6 +328,7 @@ function start(): void {
     S.levels[id]++;
     stats = statsFor(S.levels);
     oxygen = stats.oxygen;
+    battery = stats.lamp;
     bags = S.levels.lift;
     audio.play('buy');
     markDirty();
@@ -346,6 +359,7 @@ function start(): void {
     diver.place(0, a.z + 2.5);
     camYaw = 0;
     oxygen = stats.oxygen;
+    battery = stats.lamp;
     helpers.teleport(trash, diver.pos, base);
     placeCamera(-1);
     hud.setFade(1);
@@ -575,12 +589,17 @@ function start(): void {
     } else if (animal === 'dolphin') {
       helpers.addDolphin(p);
       hud.toast(L.rescuedDolphin, 4, 'good');
-    } else hud.toast(L.rescuedSeal, 4, 'good');
+    } else if (animal === 'seal') hud.toast(L.rescuedSeal, 4, 'good');
     discover(SPECIES.find((s) => s.id === animal)!);
     audio.play('rescue');
     platform.happytime();
     save();
     hud.refreshShop();
+    // Фінал западини: кит вільний
+    if (animal === 'whale' && !modal) {
+      modal = 'win';
+      hud.showDialog(true, L.whaleTitle, L.whaleText, [{ act: 'win:ok', label: L.winGo, primary: true }]);
+    }
   }
 
   // ---------- камера ----------
@@ -699,7 +718,7 @@ function start(): void {
       arrowThink = 0.4;
       arrowTarget = null;
       if (!atBase && faint <= 0) {
-        if (full || oxygen < stats.oxygen * 0.35) {
+        if (full || oxygen < stats.oxygen * 0.35 || (lampLit && battery < stats.lamp * 0.2)) {
           arrowTarget = base;
           arrowIsBase = true;
         } else {
@@ -753,6 +772,8 @@ function start(): void {
       if (it.state !== 'idle') continue;
       const dist = it.pos.distanceTo(camera.position);
       if (dist > 34) continue;
+      // У темряві клацнути можна лише по тому, що видно
+      if (Math.hypot(it.pos.x - diver.pos.x, it.pos.z - diver.pos.z) > sight) continue;
       proj.copy(it.pos).setY(it.pos.y + it.height / 2).project(camera);
       if (proj.z > 1 || proj.z < -1) continue;
       const sx = ((proj.x + 1) / 2) * view.w;
@@ -979,7 +1000,7 @@ function start(): void {
       bags = S.levels.lift;
       deliverCargo();
     } else if (live && !towing) {
-      oxygen -= dt * oxygenDrain(depth, S.levels.suit);
+      oxygen -= dt * oxygenDrain(depth, S.levels.suit, S.levels.deep);
       if (oxygen < stats.oxygen * 0.25 && !lowWarned) {
         lowWarned = true;
         hud.toast(L.lowO2, 2.2, 'warn');
@@ -996,6 +1017,30 @@ function start(): void {
       }
     }
 
+    // Темрява й ліхтар: світить сам, коли темно; біля кошика заряджається
+    dark += (darknessAt(depth) - dark) * (1 - Math.exp(-dt * 1.5));
+    lampLit = !!lamp && live && !atBase && dark > LAMP.minDark && battery > 0;
+    if (lamp && live && atBase) {
+      battery = Math.min(stats.lamp, battery + dt * stats.lamp * LAMP.recharge);
+      lampWarned = false;
+    } else if (lampLit && !towing) {
+      battery = Math.max(0, battery - dt);
+      if (battery < stats.lamp * 0.25 && !lampWarned) {
+        lampWarned = true;
+        hud.toast(L.lampLow, 2.5, 'warn');
+      }
+      if (battery <= 0) {
+        hud.toast(L.lampEmpty, 3.5, 'warn');
+        audio.play('deny');
+      }
+    }
+    sight = dark < 0.02 ? Infinity : 60 + ((lampLit ? stats.lampRange : LAMP.offSight) - 60) * dark;
+    trash.setSight(diver.pos, sight);
+    if (!whaleHinted && lamp && live && bandOf(diver.pos.z) >= 2 && NETS.some((n, i) => n.animal === 'whale' && !RS.rescued[i])) {
+      whaleHinted = true;
+      hud.toast(L.whaleHint, 6);
+    }
+
     // Непритомність: затемнення → телепорт до кошика → світлішання
     if (faint > 0) {
       faint -= dt;
@@ -1004,6 +1049,7 @@ function start(): void {
         diver.place(0, ANCHORS[RS.anchor].z + 2.5);
         camYaw = 0;
         oxygen = stats.oxygen;
+        battery = stats.lamp;
         placeCamera(-1);
         const value = lostHaul.reduce((s, it) => s + it.value, 0);
         if (value > 0 && platform.rewardedAvailable) {
@@ -1040,8 +1086,9 @@ function start(): void {
 
     const c = cleanlinessAt(diver.pos.z, bands);
     life.update(dt, bands, (id) => species.has(id));
-    world.update(dt, camera, c, depth);
+    world.update(dt, camera, c, depth, dark);
     placeCamera(dt);
+    lamp?.update(dt, { head: mouth.copy(diver.pos).setY(diver.pos.y + 0.35), yaw: camYawShown, vel: diver.vel, dark, on: lampLit, charge: battery / stats.lamp, range: stats.lampRange });
     // Відеокарті — лише видимі екземпляри; далі за ~2.4/густину туман ховає все
     cullInstances(camera, Math.min(camera.far, 2.4 / (scene.fog as THREE.FogExp2).density));
     updateArrow(dt, full);
@@ -1055,6 +1102,7 @@ function start(): void {
     hud.setOxygen(oxygen / stats.oxygen);
     hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
     hud.setLift(salvage.any ? bags : null, S.levels.lift);
+    hud.setLamp(lamp ? battery / stats.lamp : null);
     const band = bandOf(diver.pos.z);
     hud.setZone(fmt(L.zoneClean, { zone: zoneName(band), pct: Math.round(bands[band] * 100) }), bands[band]);
     hud.setTow(helpers.hasDolphin ? (helpers.towing ? -1 : helpers.towCooldown) : null, L.towReady);
@@ -1207,6 +1255,17 @@ function start(): void {
         get oxygen() {
           return oxygen;
         },
+        get dark() {
+          return dark;
+        },
+        get battery() {
+          return battery;
+        },
+        set battery(v: number) {
+          battery = v;
+        },
+        nets,
+        world,
         get modal() {
           return modal;
         },

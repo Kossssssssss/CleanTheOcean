@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WORLD, BAND_LEN, REGION, SPECIES, bandOf, clamp, type SpeciesDef, type SpeciesId } from './config';
 import { heightAt } from './world';
-import { model } from './assets';
+import { glows, model } from './assets';
 import { modelMaterial, type PatchOpts } from './water';
 import { inWreck } from './wreck';
 import { CulledMesh } from './cull';
@@ -33,6 +33,9 @@ const SWIM: Record<string, PatchOpts> = {
   octopus: { swim: 'flap', amp: 0.06, freq: 2.5, len: 0.6, x0: 0.2 },
   starfish: {},
   conger: { swim: 'fish', amp: 0.12, freq: 3.5, len: 1 },
+  jelly_glow: { swim: 'jelly', amp: 0.1 },
+  squid: { swim: 'fish', amp: 0.06, freq: 4, len: 0.6 },
+  angler: { swim: 'fish', amp: 0.05, freq: 3, len: 0.5 },
 };
 
 interface Plant {
@@ -153,7 +156,7 @@ export class Life {
   private buildFauna(scene: THREE.Scene, def: SpeciesDef, rand: () => number): void {
     const L = def.look!;
     const mat = modelMaterial(
-      { caustics: true, ...SWIM[L.model] },
+      { caustics: true, ...SWIM[L.model], ...(glows(L.model) ? { glow: 1.2 } : {}) },
       { emissive: L.glow ?? 0x000000, emissiveIntensity: L.glow ? 0.6 : 0 },
     );
     const mesh = new CulledMesh(model(L.model), mat, L.count);

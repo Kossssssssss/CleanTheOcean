@@ -30,8 +30,9 @@ export function cleanlinessAt(z: number, bands: number[]): number {
 // ---------- спорядження ----------
 
 const SUIT_MAX = 4;
+const DEEP_MAX = 4;
 
-export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit' | 'lift' | 'sprayer';
+export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit' | 'lift' | 'sprayer' | 'lamp' | 'deep';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -42,8 +43,8 @@ export interface UpgradeDef {
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12, 14] },
-  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12, 14] },
+  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12, 14, 15] },
+  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12, 14, 15] },
   { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8, 9, 10] },
   { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8, 9, 10] },
   // Гідрокостюм з'являється в магазині, коли гравець дістався холодного моря
@@ -51,6 +52,9 @@ export const UPGRADES: UpgradeDef[] = [
   // Надувні мішки й розпилювач — у гавані; рівень мішків = скільки їх береш у пірнання
   { id: 'lift', baseCost: 150, growth: 1.7, maxLevel: [0, 0, 0, 4] },
   { id: 'sprayer', baseCost: 120, growth: 1.6, maxLevel: [0, 0, 0, 4] },
+  // Западина: ліхтар є з першого пірнання (рівень 0), покращення — довше світить і далі; балон — менше тисне глибина
+  { id: 'lamp', baseCost: 150, growth: 1.6, maxLevel: [0, 0, 0, 0, 5] },
+  { id: 'deep', baseCost: 220, growth: 1.7, maxLevel: [0, 0, 0, 0, DEEP_MAX] },
 ];
 
 /** Найвищий доступний рівень спорядження; `tier` — індекс найдальшого регіону, де вже був гравець. */
@@ -70,13 +74,27 @@ export function statsFor(l: Levels) {
     cargo: 8 + 3 * l.cargo, // місць у мішку
     speed: 5 * (1 + 0.12 * l.speed), // м/с
     magnet: l.magnet ? 1.2 + 0.5 * l.magnet : 0, // радіус автосітки, м (0 — збираємо лише рукою)
+    lamp: 40 + 15 * l.lamp, // секунд заряду ліхтаря
+    lampRange: 10 + 2.5 * l.lamp, // м, куди світить ліхтар
   };
 }
 
-/** Витрата кисню зростає з глибиною, а в холодній воді — ще й без гідрокостюма. */
-export function oxygenDrain(depth: number, suit = 0): number {
-  return (1 + depth / 40) * (1 + REGION.cold * (1 - Math.min(1, suit / SUIT_MAX)));
+/** Витрата кисню зростає з глибиною (глибоководний балон це пом'якшує), а в холодній воді — ще й без гідрокостюма. */
+export function oxygenDrain(depth: number, suit = 0, deep = 0): number {
+  const pressure = (depth / 40) * (1 - 0.15 * Math.min(deep, DEEP_MAX));
+  return (1 + pressure) * (1 + REGION.cold * (1 - Math.min(1, suit / SUIT_MAX)));
 }
+
+// ---------- темрява й ліхтар (западина) ----------
+
+export const LAMP = {
+  /** З якої темряви (0…1) ліхтар вмикається сам. */
+  minDark: 0.15,
+  /** Без ліхтаря в повній темряві сміття видно лише на стільки метрів. */
+  offSight: 4,
+  /** Яку частку заряду ліхтар набирає за секунду біля кошика. */
+  recharge: 0.8,
+};
 
 // ---------- важке сміття й нафта (гавань) ----------
 
@@ -121,7 +139,7 @@ export interface AnchorDef {
 // ---------- сітки-примари з тваринами ----------
 
 /** turtle і dolphin стають помічниками; решта — просто врятовані види. */
-export type Animal = 'turtle' | 'dolphin' | 'seal';
+export type Animal = 'turtle' | 'dolphin' | 'seal' | 'whale';
 
 export interface NetDef {
   x: number;
@@ -159,7 +177,10 @@ export type SpeciesId =
   | 'seal'
   | 'octopus'
   | 'starfish'
-  | 'conger';
+  | 'conger'
+  | 'glowjelly'
+  | 'squid'
+  | 'angler';
 
 export type Behavior = 'school' | 'wander' | 'floor' | 'still' | 'glide' | 'giant';
 
@@ -242,11 +263,26 @@ const HARBOR_SPECIES: SpeciesDef[] = [
   { id: 'whale', band: 3, at: 0.9, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
 ];
 
+const TRENCH_SPECIES: SpeciesDef[] = [
+  { id: 'sardine', band: 0, at: 0.15, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 3, scale: 0.5, height: 2.5 } },
+  { id: 'starfish', band: 0, at: 0.35, color: 0xe8662a, look: { model: 'starfish', behavior: 'still', count: 14, groups: 14, scale: 1.3, height: 0 } },
+  { id: 'tuna', band: 0, at: 0.65, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 4 } },
+  { id: 'glowjelly', band: 1, at: 0.15, color: 0x6fe8ff, look: { model: 'jelly_glow', behavior: 'wander', count: 10, groups: 5, scale: 1, height: 2.6 } },
+  { id: 'conger', band: 1, at: 0.45, color: 0x5a5e62, look: { model: 'conger', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.6 } },
+  { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'lantern', band: 2, at: 0.2, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 30, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
+  { id: 'squid', band: 2, at: 0.45, color: 0xc8503a, look: { model: 'squid', behavior: 'school', count: 12, groups: 2, scale: 1, height: 2.8 } },
+  { id: 'seal', band: 2, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
+  { id: 'angler', band: 3, at: 0.3, color: 0xbff8ff, look: { model: 'angler', behavior: 'wander', count: 5, groups: 5, scale: 0.9, height: 0.9 } },
+  // Фінал: кит заплутався у великій сітці на дні безодні
+  { id: 'whale', band: 3, at: null, color: 0x22313f, look: { model: 'whale', behavior: 'giant', count: 1, groups: 1, scale: 1, height: 7 } },
+];
+
 // ---------- регіони ----------
 // Кожне море — окрема мапа зі своїм рельєфом (world.ts), сміттям, якорями, сітками й видами.
 // Монети, спорядження й знайдені види — спільні; решта прогресу зберігається окремо для кожного регіону.
 
-export type RegionId = 'bay' | 'reef' | 'kelp' | 'harbor';
+export type RegionId = 'bay' | 'reef' | 'kelp' | 'harbor' | 'trench';
 
 /** Яке сміття трапляється в регіоні: модель (див. trash.ts), частота, з якої відстані від берега. */
 export interface TrashSpawn {
@@ -271,6 +307,8 @@ export interface RegionDef {
   rocks?: number;
   /** Холод: на скільки швидше тратиться кисень без гідрокостюма (0 — тепла вода). */
   cold: number;
+  /** Темрява: з якої глибини (м) темніє і на якій уже зовсім темно — світить лише ліхтар. */
+  dark?: { from: number; to: number };
   /** Скільки медуз у кожному поясі: у брудній воді вони розмножуються. */
   jellies: number[];
   anchors: AnchorDef[];
@@ -443,6 +481,46 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     unlock: { region: 'kelp', clean: 0.8 },
     wreck: { x: -9, z: 113, yaw: 0.3 },
     pier: { xs: [14, 20, 26], z0: -3, z1: 33, dz: 4 },
+  },
+  // Глибоководна западина: край шельфу → звивистий каньйон → сутінкова зона → безодня; що глибше, то темніше
+  trench: {
+    id: 'trench',
+    seed: 9091,
+    halfWidth: 38,
+    maxZ: 180,
+    trashCount: 240,
+    trash: [
+      { model: 'trash_bottle', weight: 3, minZ: 0 },
+      { model: 'trash_can', weight: 3, minZ: 0 },
+      { model: 'trash_bag', weight: 3, minZ: 0 },
+      { model: 'trash_rings', weight: 1.5, minZ: 0 },
+      { model: 'trash_buoy', weight: 1.5, minZ: 0 },
+      { model: 'trash_line', weight: 2.5, minZ: 10 },
+      { model: 'trash_lightstick', weight: 3.5, minZ: 30 },
+      { model: 'trash_trap', weight: 2.5, minZ: 20 },
+      { model: 'trash_crate', weight: 1.5, minZ: 20 },
+      { model: 'trash_tire', weight: 1.2, minZ: 40 },
+      { model: 'trash_barrel', weight: 1.5, minZ: 70 },
+    ],
+    valueMul: 5,
+    flora: { corals: 24, kelp: 0, seagrass: 90 },
+    rocks: 90,
+    cold: 0,
+    dark: { from: 12, to: 40 },
+    jellies: [0, 3, 5, 5],
+    anchors: [
+      { z: 0, cost: 0, needBand: -1, needClean: 0 },
+      { z: 45, cost: 600, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 1300, needBand: 1, needClean: 0.5 },
+      { z: 140, cost: 2200, needBand: 2, needClean: 0.5 },
+    ],
+    nets: [
+      { x: -14, z: 70, animal: 'turtle' },
+      { x: 15, z: 112, animal: 'seal' },
+      { x: 2, z: 166, animal: 'whale' },
+    ],
+    species: TRENCH_SPECIES,
+    unlock: { region: 'harbor', clean: 0.8 },
   },
 };
 

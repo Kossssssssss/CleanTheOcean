@@ -2,12 +2,13 @@ import type { SpeciesId, UpgradeId } from './config';
 
 const uk = {
   title: 'Clean the Ocean',
-  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс', harbor: 'Гавань' },
+  regions: { bay: 'Бухта', reef: 'Кораловий риф', kelp: 'Ламінарієвий ліс', harbor: 'Гавань', trench: 'Глибоководна западина' },
   zones: {
     bay: ['Мілина', 'Рифи', 'Схил', 'Глибина'],
     reef: ['Лагуна', 'Кораловий сад', 'Рифова стіна', 'Синя прірва'],
     kelp: ['Скелястий берег', 'Ламінарієвий ліс', 'Кам’яні гряди', 'Холодна глибина'],
     harbor: ['Причал', 'Фарватер', 'Затонулий корабель', 'Портова западина'],
+    trench: ['Край шельфу', 'Каньйон', 'Сутінкова зона', 'Безодня'],
   },
   zoneClean: '{zone} · чисто {pct}%',
   depth: '{n} м',
@@ -50,6 +51,8 @@ const uk = {
     suit: ['Гідрокостюм', 'Менше холоду: кисень довше'],
     lift: ['Надувні мішки', '+1 мішок на пірнання: піднімають авто й контейнери'],
     sprayer: ['Розпилювач', 'Розчиняє нафтові плями швидше й здалеку'],
+    lamp: ['Ліхтар', 'Довше світить і далі видно сміття'],
+    deep: ['Глибоководний балон', 'На глибині кисень тратиться повільніше'],
   } as Record<UpgradeId, [string, string]>,
   max: 'MAX',
   cleanerDesc: 'Шукають дрібне сміття і несуть тобі',
@@ -86,6 +89,12 @@ const uk = {
   oilCleaned: 'Нафтову пляму розчинено! +{n} 💰',
   inOil: 'Нафта! Пливеш повільніше',
   wreckHint: 'Трюм затонулого корабля. Шукай прохід далі — у носі хтось заплутався!',
+  darkHint: 'Що глибше, то темніше. Ліхтар світить, поки є заряд, — заряджається біля кошика 🔦',
+  lampLow: 'Ліхтар сідає — час до кошика! 🔦',
+  lampEmpty: 'Ліхтар розрядився! Сміття видно лише поруч',
+  whaleHint: 'Світні морські пера ведуть униз, до безодні. Там хтось великий кличе на допомогу…',
+  whaleTitle: 'Кит на волі! 🐋',
+  whaleText: 'Кит заплутався в сітці на самому дні западини, і ти його звільнив. Найглибше море пройдено — дочищай безодню!',
   winText: 'Сміття: {n} · Види: {s}/{t} · Час: {time}',
   winGo: 'Плавати далі',
   species: {
@@ -112,6 +121,9 @@ const uk = {
     octopus: ['Восьминоги', 'Відкривають банки й ховаються в мушлях; змінюють колір за мить.'],
     starfish: ['Морські зірки', 'Відрощують утрачені промені.'],
     conger: ['Морські вугри', 'Оселяються в затонулих кораблях і полюють уночі.'],
+    glowjelly: ['Світні медузи', 'Спалахують синім світлом, щоб налякати хижака.'],
+    squid: ['Кальмари', 'Пливуть реактивно, виштовхуючи воду; знизу світяться, щоб їх не було видно на тлі поверхні.'],
+    angler: ['Риби-вудильники', 'Світний вогник на «вудці» приманює здобич просто до пащі.'],
   } as Record<SpeciesId, [string, string]>,
 };
 
@@ -119,12 +131,13 @@ type Dict = typeof uk;
 
 const en: Dict = {
   title: 'Clean the Ocean',
-  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor' },
+  regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor', trench: 'Deep Trench' },
   zones: {
     bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
     reef: ['Lagoon', 'Coral Garden', 'Reef Wall', 'Blue Drop-off'],
     kelp: ['Rocky Shore', 'Kelp Forest', 'Boulder Ridges', 'Cold Deep'],
     harbor: ['The Pier', 'Shipping Lane', 'Shipwreck', 'Harbor Trench'],
+    trench: ['Shelf Edge', 'Canyon', 'Twilight Zone', 'The Abyss'],
   },
   zoneClean: '{zone} · {pct}% clean',
   depth: '{n} m',
@@ -167,6 +180,8 @@ const en: Dict = {
     suit: ['Wetsuit', 'Less cold: air lasts longer'],
     lift: ['Lift bags', '+1 bag per dive: raise cars and containers'],
     sprayer: ['Sprayer', 'Dissolves oil slicks faster and from further away'],
+    lamp: ['Lamp', 'Shines longer and lights up trash further away'],
+    deep: ['Deep-sea tank', 'Air lasts longer at depth'],
   },
   max: 'MAX',
   cleanerDesc: 'Find small trash and bring it to you',
@@ -203,6 +218,12 @@ const en: Dict = {
   oilCleaned: 'Oil slick dissolved! +{n} 💰',
   inOil: 'Oil! You swim slower',
   wreckHint: 'Inside the shipwreck. Find the way through — someone is tangled in the bow!',
+  darkHint: 'The deeper, the darker. Your lamp shines while it has charge — it recharges at the basket 🔦',
+  lampLow: 'Lamp running low — back to the basket! 🔦',
+  lampEmpty: 'Lamp is out! You can only spot trash close by',
+  whaleHint: 'Glowing sea pens lead down to the abyss. Something big down there needs help…',
+  whaleTitle: 'The whale is free! 🐋',
+  whaleText: 'The whale was tangled in a net at the very bottom of the trench, and you set it free. The deepest sea is conquered — now finish cleaning the abyss!',
   winText: 'Trash: {n} · Species: {s}/{t} · Time: {time}',
   winGo: 'Keep swimming',
   species: {
@@ -229,6 +250,9 @@ const en: Dict = {
     octopus: ['Octopuses', 'They open jars, hide in shells and change colour in a blink.'],
     starfish: ['Starfish', 'They regrow lost arms.'],
     conger: ['Conger eels', 'They move into shipwrecks and hunt at night.'],
+    glowjelly: ['Glowing jellyfish', 'They flash blue light to startle predators.'],
+    squid: ['Squid', 'Jet-propelled swimmers; their glowing bellies hide them against the light from above.'],
+    angler: ['Anglerfish', 'A glowing lure on a “fishing rod” draws prey right into its jaws.'],
   },
 };
 

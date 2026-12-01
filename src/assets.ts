@@ -7,6 +7,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import oceanUrl from './assets/ocean.glb?url';
 
 const lib = new Map<string, THREE.BufferGeometry>();
+/** Моделі, у яких є світні частини (матеріал з Emission у Blender). */
+const glowing = new Set<string>();
 
 /** GLB стиснутий gltfpack: координати й нормалі квантовані в цілі числа — переводимо у float перед трансформацією. */
 function toFloat3(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
@@ -32,6 +34,10 @@ function bake(mesh: THREE.Mesh, toRoot: THREE.Matrix4): THREE.BufferGeometry {
   const col = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) c.toArray(col, i * 3);
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  // Світіння: 1 — грань світиться власним кольором (див. glow у water.ts), 0 — звичайна
+  const e = mat.emissive;
+  const glow = e && (e.r || e.g || e.b) ? (Math.max(e.r, e.g, e.b) / Math.max(c.r, c.g, c.b, 1e-3)) * (mat.emissiveIntensity ?? 1) : 0;
+  g.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill(glow), 1));
   return g;
 }
 
@@ -50,8 +56,14 @@ export async function loadModels(): Promise<void> {
     parts.forEach((p) => p.dispose());
     if (!g) throw new Error(`Cannot merge model ${root.name}`);
     g.computeBoundingSphere();
+    if ((g.attributes.glow.array as Float32Array).some((v) => v > 0)) glowing.add(root.name);
     lib.set(root.name, g);
   }
+}
+
+/** Чи є в моделі світні частини — тоді її матеріалу треба PatchOpts.glow. */
+export function glows(name: string): boolean {
+  return glowing.has(name);
 }
 
 export function model(name: string): THREE.BufferGeometry {

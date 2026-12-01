@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { WORLD, ANCHORS, REGION, REGIONS, clamp, type RegionId } from './config';
-import { model } from './assets';
+import { glows, model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
 import { inWreck, pilings, wreckLocal } from './wreck';
 import { CulledMesh } from './cull';
@@ -73,7 +73,30 @@ const TERRAIN: Record<RegionId, (x: number, z: number) => number> = {
     harborFlat ??= harborBase(w.x, w.z) - 0.2;
     return h + (harborFlat - h) * m;
   },
+  // Край шельфу → звивистий каньйон → сутінкова зона зі скелястими грядами → обрив у безодню
+  trench(x, z) {
+    let h = z < 0 ? -4 - z * 0.5 : -4 - Math.min(z, 40) * 0.2;
+    h -= clamp(z - 40, 0, 90) * 0.24;
+    h -= smoothstep(122, 140, z) * 16;
+    h -= Math.max(0, z - 140) * 0.06;
+    // Каньйон: русло глибше, береги вищі
+    const ch = smoothstep(36, 52, z) * (1 - smoothstep(118, 132, z));
+    const off = Math.abs(x - trenchMid(z));
+    h -= ch * (1 - smoothstep(4, 11, off)) * 5;
+    h += ch * smoothstep(14, 26, off) * 3;
+    // Скелясті гряди в сутінковій зоні; у безодні — круті стіни з боків
+    const ridge = 1 - Math.abs(valueNoise(x * 0.06 + 17, z * 0.05 - 9));
+    h += ridge * ridge * smoothstep(80, 110, z) * (1 - smoothstep(125, 140, z)) * 3.5;
+    h += smoothstep(140, 150, z) * smoothstep(16, 32, Math.abs(x)) * 10;
+    h += valueNoise(x * 0.08 + 3, z * 0.08 - 11) * (0.5 + smoothstep(20, 80, z) * 0.8) + valueNoise(x * 0.25 + 9, z * 0.25) * 0.35;
+    return h;
+  },
 };
+
+/** Середина русла каньйону: звивається, але біля якорів (z = 45 і 92) проходить під човном. */
+function trenchMid(z: number): number {
+  return 9 * Math.sin(0.0668 * z - 3.007);
+}
 
 let harborFlat: number | undefined;
 
@@ -218,6 +241,17 @@ const PALETTES: Record<RegionId, Palette> = {
     fogDeep: 0x061c26,
     deepAt: 30,
   },
+  trench: {
+    sand: 0xb8ab8e,
+    // Мул світлий: темряву робить освітлення, а в промені ліхтаря дно має бути видно
+    deepSand: 0x77756a,
+    algae: 0x6a6e4a,
+    dirtyTint: 0x86887a,
+    fogDirty: 0x3e5650,
+    fogClean: 0x1f78a8,
+    fogDeep: 0x041624,
+    deepAt: 50,
+  },
   harbor: {
     sand: 0x8c8470,
     deepSand: 0x3a4448,
@@ -241,7 +275,8 @@ const STATION_BEACON = new THREE.Vector3(1.0, 2.58, 0.55);
 export const STATION_RADIUS = 1.6;
 
 export interface World {
-  update(dt: number, camera: THREE.Camera, cleanliness: number, depth: number): void;
+  /** `dark` — темрява 0…1 (див. dark.ts): гасить сонце, каустики й промені, туман стає чорним. */
+  update(dt: number, camera: THREE.Camera, cleanliness: number, depth: number, dark: number): void;
   /** Переставити човен на якір із координатою z. Повертає точку над горловиною станції. */
   setBase(z: number): THREE.Vector3;
   /** Горловина пилососа: сюди засмоктує сміття. */
@@ -350,6 +385,9 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     scene.add(mesh);
   }
 
+  // Западина: колонії світних морських пер уздовж каньйону ведуть у безодню до кита
+  const beacons = REGION.dark ? createBeacons(scene, rand) : null;
+
   // Поверхня води (видно знизу)
   const surface = createSurface();
   surface.mesh.position.z = WORLD.maxZ / 2;
@@ -442,21 +480,24 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const fogTarget = new THREE.Color();
   const fogOut = new THREE.Color();
   const SKY = new THREE.Color(0xd8f6ff);
+  const ABYSS = new THREE.Color(0x010508);
+  const SNOW_COL = new THREE.Color(0xcfe8e0);
+  const PLANKTON = new THREE.Color(0x6fd8ff);
   let t = 0;
 
   return {
     setBase,
     intake,
     vent,
-    update(dt, camera, c, depth) {
+    update(dt, camera, c, depth, dark) {
       t += dt;
       const k = 1 - Math.exp(-dt * 2);
 
       // Атмосфера: брудно-зелена → прозоро-бірюзова; глибше — темніше
-      fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85));
+      fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85)).lerp(ABYSS, dark);
       fog.color.lerp(fogTarget, k);
       bg.copy(fog.color);
-      const densTarget = 0.05 + (0.018 - 0.05) * c + depth * 0.0005;
+      const densTarget = 0.05 + (0.018 - 0.05) * c + depth * 0.0005 + dark * 0.02;
       fog.density += (densTarget - fog.density) * k;
       fogOut.copy(fog.color).convertLinearToSRGB();
       backdrop.color.copy(fogOut);
@@ -464,11 +505,15 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       surface.deep.copy(fogOut).multiplyScalar(1.35);
       surface.sky.copy(SKY).lerp(fogOut, 0.35 * (1 - c));
 
-      terrainMat.color.copy(DIRTY_TINT).lerp(WHITE, c);
-      sun.intensity = 0.8 + 0.8 * c;
-      WATER.caustic.value = 0.25 + 0.85 * c;
+      // У темряві дно не тонуємо брудом: його й так ледь видно, а в промені ліхтаря воно має читатись
+      terrainMat.color.copy(DIRTY_TINT).lerp(WHITE, c + (1 - c) * dark * 0.8);
+      // У темряві денне світло майже зникає — лишаються ліхтар, маяк станції й світні істоти
+      sun.intensity = (0.8 + 0.8 * c) * (1 - dark);
+      hemi.intensity = 1.4 * (1 - 0.94 * dark);
+      WATER.caustic.value = (0.25 + 0.85 * c) * (1 - dark);
+      if (beacons) beacons.update(t, dark);
 
-      const shaftK = (0.04 + 0.2 * c) * clamp(1 - depth / 36, 0.2, 1);
+      const shaftK = (0.04 + 0.2 * c) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark);
       for (const s of shafts) {
         s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
         s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));
@@ -494,7 +539,70 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
         }
       }
       snowGeo.attributes.position.needsUpdate = true;
-      snowMat.opacity = 0.75 - 0.45 * c;
+      // У темряві замість «снігу» — світний планктон
+      snowMat.opacity = (0.75 - 0.45 * c) * (1 - 0.4 * dark);
+      snowMat.color.copy(SNOW_COL).lerp(PLANKTON, dark);
+    },
+  };
+}
+
+/**
+ * Колонії морських пер уздовж русла каньйону й навколо сітки з китом. Над кожною — ореол без туману:
+ * у темряві його видно здалеку, тож світні цятки ведуть униз, до безодні.
+ */
+function createBeacons(scene: THREE.Scene, rand: () => number): { update(t: number, dark: number): void } {
+  const spots: { x: number; z: number }[] = [];
+  for (let z = 30, side = 1; z < WORLD.maxZ - 4; z += 6 + rand() * 3, side = -side) {
+    const mid = z < 132 ? trenchMid(z) : 0;
+    spots.push({ x: mid + side * (5 + rand() * 4), z });
+  }
+  const whale = REGION.nets.find((n) => n.animal === 'whale');
+  if (whale) for (let i = 0; i < 6; i++) spots.push({ x: whale.x + Math.cos(i * 1.05) * 10, z: whale.z + Math.sin(i * 1.05) * 8 });
+  const perSpot = 4;
+  const mesh = new CulledMesh(
+    model('seapen'),
+    modelMaterial({ caustics: true, glow: glows('seapen') ? 1 : 0, swim: 'sway', amp: 0.06, freq: 0.7, len: 1 }),
+    spots.length * perSpot,
+  );
+  const d = new THREE.Object3D();
+  const glowPos = new Float32Array(spots.length * 3);
+  const glowCol = new Float32Array(spots.length * 3);
+  const palette = [0x7fffc8, 0x6fd8ff, 0xa58cff];
+  const col = new THREE.Color();
+  spots.forEach((s, i) => {
+    for (let k = 0; k < perSpot; k++) {
+      const x = s.x + (rand() - 0.5) * 2.4;
+      const z = s.z + (rand() - 0.5) * 2.4;
+      d.position.set(x, heightAt(x, z) - 0.05, z);
+      d.rotation.set((rand() - 0.5) * 0.3, rand() * 6.28, (rand() - 0.5) * 0.3);
+      d.scale.setScalar(0.9 + rand() * 0.9);
+      d.updateMatrix();
+      mesh.setMatrixAt(i * perSpot + k, d.matrix);
+    }
+    glowPos.set([s.x, heightAt(s.x, s.z) + 1.3, s.z], i * 3);
+    col.set(palette[i % palette.length]).toArray(glowCol, i * 3);
+  });
+  scene.add(mesh);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(glowPos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(glowCol, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 3.4,
+    map: glowTexture(),
+    vertexColors: true,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+  });
+  const halos = new THREE.Points(geo, mat);
+  halos.frustumCulled = false;
+  scene.add(halos);
+  return {
+    update(t, dark) {
+      mat.opacity = dark * (0.55 + 0.15 * Math.sin(t * 1.3));
+      halos.visible = mat.opacity > 0.01;
     },
   };
 }

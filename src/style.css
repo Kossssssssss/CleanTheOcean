@@ -83,6 +83,10 @@ canvas {
 .lift.full {
   color: #ffd166;
 }
+.lamp.low {
+  color: #ff9a76;
+  animation: pulse 0.5s infinite alternate;
+}
 .zone {
   position: absolute;
   top: 46px;

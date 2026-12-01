@@ -58,11 +58,12 @@ def srgb_to_lin(h):
 _mats = {}
 
 
-def M(h, rough=0.6, metal=0.0):
-    key = (h, rough, metal)
+def M(h, rough=0.6, metal=0.0, glow=0.0):
+    """glow > 0 — грань світиться власним кольором (у грі — атрибут glow, див. src/assets.ts)."""
+    key = (h, rough, metal, glow)
     if key in _mats:
         return _mats[key]
-    m = bpy.data.materials.new(f"c{h:06x}")
+    m = bpy.data.materials.new(f"c{h:06x}" + ("g" if glow else ""))
     lin = srgb_to_lin(h)
     try:
         m.use_nodes = True
@@ -74,6 +75,10 @@ def M(h, rough=0.6, metal=0.0):
         bsdf.inputs["Base Color"].default_value = (*lin, 1.0)
         bsdf.inputs["Roughness"].default_value = rough
         bsdf.inputs["Metallic"].default_value = metal
+        if glow:
+            name = "Emission Color" if "Emission Color" in bsdf.inputs else "Emission"
+            bsdf.inputs[name].default_value = (*lin, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = glow
     m.diffuse_color = (*lin, 1.0)
     _mats[key] = m
     return m
@@ -1605,6 +1610,140 @@ def build_conger():
     poly([(y(0.0), -0.004), (y(0.065), -0.014), (y(0.065), -0.026)], "yz", 0, 0.05).color(M(0x2a1a1a, 0.6)).obj("conger_mouth", r)
 
 
+# ---------------------------------------------------------------- западина: світні тварини
+# Грані з M(..., glow=1) у грі світяться власним кольором навіть у темряві.
+
+def build_angler():
+    """Риба-вудильник: кругле темне тіло, паща з іклами, над головою «вудка» зі світним вогником."""
+    r = root("angler")
+    L = 1.0
+    pw = lambda t: curve([(0, 0.0), (0.04, 0.24), (0.22, 0.36), (0.48, 0.3), (0.76, 0.13), (1.0, 0.04)], t)
+    pt = lambda t: curve([(0, 0.0), (0.05, 0.14), (0.26, 0.36), (0.52, 0.28), (0.78, 0.12), (1.0, 0.04)], t)
+    pb = lambda t: curve([(0, 0.0), (0.03, 0.3), (0.2, 0.36), (0.5, 0.24), (0.78, 0.1), (1.0, 0.03)], t)
+    skin, back = M(0x4a3a34, 0.8), M(0x2a201d, 0.8)
+    rr = random.Random(101)
+    body(pw, pt, pb, L, 20, 14).color(lambda f: back if center(f).z > 0.12 else (M(0x5c4a40, 0.8) if rr.random() < 0.2 else skin)) \
+        .obj("angler_body", r, True)
+    # Роззявлена паща: темно-червона, нижня щелепа виступає вперед; ікла в два ряди
+    sphere(16, 8, 0.5).scale(0.42, 0.12, 0.3).move(0, -0.5, -0.04).color(M(0x4a1418, 0.6)).obj("angler_mouth", r, True)
+    tooth = M(0xeee8d6, 0.3)
+    for i in range(9):
+        a = (i - 4) / 4
+        x = a * 0.18
+        y = -0.55 + 0.08 * a * a
+        cyl(5, 0.014, 0.0, 0.09).move(x, y, -0.16 + 0.045).color(tooth).obj("angler_tooth_lo", r)
+        if i % 2 == 0:
+            cyl(5, 0.012, 0.0, 0.07).rot("X", math.pi).move(x, y + 0.02, 0.1 - 0.035).color(tooth).obj("angler_tooth_up", r)
+    for side in (-1, 1):
+        eye(r, side * 0.2, -0.32, 0.2, 0.03, 0x9fb8a8, f"angler_eye{side}")
+        poly([(0, 0), (0.14, 0.04), (0.16, 0.12), (0.03, 0.1)], "xy", 0, 0.01).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .rot("Y", side * 0.4).move(side * 0.3, 0.0, -0.1).color(back).obj("angler_pect", r)
+    poly([(0.45, 0.02), (0.62, 0.16), (0.66, 0.0), (0.62, -0.16), (0.45, -0.02)], "yz", 0, 0.012).color(back).obj("angler_tail", r)
+    # «Вудка» (видозмінений промінь спинного плавця) і світна приманка на кінці
+    rod = [(0, -0.26, 0.34), (0, -0.32, 0.5), (0, -0.44, 0.62), (0, -0.6, 0.62), (0, -0.7, 0.54)]
+    sweep(rod, [0.016, 0.014, 0.012, 0.01, 0.008], 5).color(back).obj("angler_rod", r, True)
+    sphere(12, 8, 0.055).move(0, -0.72, 0.5).color(M(0xbff8ff, 0.3, glow=1.0)).obj("angler_lure", r, True)
+    for k in range(3):
+        a = TAU * k / 3
+        cyl(4, 0.006, 0.0, 0.05).rot("X", math.pi).move(math.cos(a) * 0.02, -0.72 + math.sin(a) * 0.02, 0.43) \
+            .color(M(0x7fe8ff, 0.3, glow=1.0)).obj("angler_lure_tip", r)
+
+
+def build_squid():
+    """Кальмар: мантія з плавцями пливе вперед, руки й два довгі щупальця тягнуться позаду; знизу — світні фотофори."""
+    r = root("squid")
+    skin, spot, light = M(0xc8503a, 0.5), M(0x8e2e22, 0.5), M(0xf0b8a0, 0.5)
+    rr = random.Random(103)
+    prof = [(0.0, 0.0), (0.035, 0.04), (0.07, 0.12), (0.095, 0.26), (0.105, 0.42), (0.1, 0.56), (0.09, 0.6)]
+    lathe(prof, 14).rot("X", -math.pi / 2).move(0, -0.62, 0) \
+        .color(lambda f: light if center(f).z < -0.07 else (spot if rr.random() < 0.25 else skin)).obj("squid_mantle", r, True)
+    for side in (-1, 1):
+        poly([(0, -0.6), (0.2, -0.44), (0.05, -0.3), (0, -0.32)], "xy", 0, 0.01).xf(lambda c, s=side: (c.x * s, c.y, c.z)) \
+            .color(skin).obj("squid_fin", r)
+    sphere(12, 8, 0.5).scale(0.17, 0.2, 0.15).move(0, 0.07, 0).color(skin).obj("squid_head", r, True)
+    for side in (-1, 1):
+        eye(r, side * 0.075, 0.07, 0.02, 0.045, 0x2a2a3a, f"squid_eye{side}")
+    for i in range(8):
+        a = TAU * (i + 0.5) / 8
+        ox, oz = math.cos(a) * 0.05, math.sin(a) * 0.05
+        pts = [(ox * (1 + u * 1.5) + 0.01 * math.sin(u * 7 + i), 0.14 + u * 0.32, oz * (1 + u * 1.5)) for u in (k / 7 for k in range(8))]
+        sweep(pts, [0.02 - 0.016 * k / 7 for k in range(8)], 5).color(skin).obj(f"squid_arm{i}", r, True)
+    for side in (-1, 1):
+        pts = [(side * (0.02 + 0.03 * u), 0.14 + u * 0.62, -0.02 + 0.03 * math.sin(u * 6)) for u in (k / 9 for k in range(10))]
+        sweep(pts, [0.009] * 9 + [0.004], 4).color(skin).obj("squid_tentacle", r, True)
+        sphere(8, 5, 0.5).scale(0.04, 0.09, 0.025).move(side * 0.05, 0.72, 0.0).color(spot).obj("squid_club", r, True)
+    glow = M(0x5fd0ff, 0.3, glow=1.0)
+    for k in range(7):
+        y = -0.5 + k * 0.08
+        for side in (-1, 1):
+            sphere(6, 4, 0.013).move(side * 0.05, y, -0.08 + 0.01 * k / 7).color(glow).obj("squid_photo", r, True)
+
+
+def build_glow_jelly():
+    """Світна медуза (атола): темно-червоний дзвін, синє світне кільце по краю, червоні щупальця."""
+    r = root("jelly_glow")
+
+    def bell(c):
+        x, y, z = c.x, c.y, c.z
+        rad = math.hypot(x, y)
+        a = math.atan2(y, x)
+        if z < 0:
+            z = 0.08 * (1 - (rad / 0.5) ** 2)
+        k = 1 + 0.07 * math.sin(a * 12) * (1 - smooth(0.0, 0.1, z))
+        return (x * k, y * k, z * 0.7)
+
+    sphere(24, 12, 0.5).xf(bell).color(lambda f: M(0x8a1c2e, 0.3) if center(f).z > 0.18 else M(0x5a0f1e, 0.3)) \
+        .obj("gjelly_bell", r, True)
+    torus(0.15, 0.06, 16, 6).move(0, 0, 0.3).scale(1, 1, 0.6).color(M(0xb02a3e, 0.3)).obj("gjelly_crown", r, True)
+    torus(0.47, 0.022, 32, 5).move(0, 0, 0.03).color(M(0x6fe8ff, 0.3, glow=1.0)).obj("gjelly_ring", r, True)
+    for i in range(12):
+        a = TAU * i / 12
+        sphere(6, 4, 0.03).move(math.cos(a) * 0.36, math.sin(a) * 0.36, 0.16).color(M(0x8ff4ff, 0.3, glow=1.0)).obj("gjelly_dot", r, True)
+    for i in range(16):
+        a = TAU * i / 16
+        ln = 0.9 if i % 4 else 1.6
+        wavy_tube(4, 0.012, 0.004, ln, 10, lambda t, a=a: 0.05 * math.sin(t * 7 + a * 3)) \
+            .rot("X", math.pi).move(math.cos(a) * 0.45, math.sin(a) * 0.45, 0.02).color(M(0x9a2436, 0.3)).obj("gjelly_tent", r, True)
+
+
+def build_seapen():
+    """Морське перо: колонія поліпів на стрижні, світиться зеленим — орієнтир у темряві западини."""
+    r = root("seapen")
+    stalk, leaf = M(0xe6d6be, 0.6), M(0x7fffc8, 0.4, glow=1.0)
+    sphere(10, 6, 0.5).scale(0.07, 0.07, 0.1).color(stalk).obj("seapen_bulb", r, True)
+    limb((0, 0, 0.02), (0, 0, 1.0), 0.03, 0.012, 6).color(stalk).obj("seapen_stalk", r, True)
+    for k in range(11):
+        z = 0.32 + k * 0.064
+        w = 0.16 * math.sin(math.pi * (k + 1) / 12) + 0.03
+        for side in (-1, 1):
+            poly([(0, 0), (w, 0.05), (w * 0.9, 0.09), (0, 0.035)], "xz", 0, 0.008) \
+                .xf(lambda c, s=side: (c.x * s, c.y, c.z)).rot("Z", k * 0.12).move(0, 0, z).color(leaf).obj("seapen_leaf", r)
+
+
+# ---------------------------------------------------------------- западина: сміття
+
+def build_trench_trash():
+    # Загублена краболовка: дротяний каркас, сітка й лійка-вхід
+    r = root("trash_trap")
+    rust, net = M(0x6a4a30, 0.8, 0.3), M(0x4a7a5a, 0.8)
+    for z in (0.0, 0.3):
+        torus(0.26, 0.012, 20, 4).move(0, 0, z).color(rust).obj("trap_ring", r)
+    for i in range(8):
+        a = TAU * i / 8
+        limb((math.cos(a) * 0.26, math.sin(a) * 0.26, 0), (math.cos(a) * 0.26, math.sin(a) * 0.26, 0.3), 0.01, 0.01, 4) \
+            .color(rust).obj("trap_bar", r)
+    tube(16, 0.255, 0.255, 0.3, 5, caps=False).color(net).obj("trap_net", r, False, 0, 0.006)
+    tube(10, 0.12, 0.05, 0.14, 2, caps=False).move(0, 0, 0.17).color(net).obj("trap_funnel", r, False, 0, 0.006)
+    limb((0.26, 0, 0.3), (0.5, 0.1, 0.36), 0.012, 0.012, 4).color(M(0xd8c690, 0.8)).obj("trap_rope", r)
+
+    # Хімічна світлова паличка з ярусного лову: світиться зеленим навіть у темряві; лежить на боці
+    r = root("trash_lightstick")
+    cyl(10, 0.024, depth=0.2).rot("Y", math.pi / 2).color(M(0x8dff6a, 0.3, glow=1.0)).obj("stick_body", r, True)
+    for x in (-0.105, 0.105):
+        cyl(10, 0.027, depth=0.025).rot("Y", math.pi / 2).move(x, 0, 0).color(M(0x2a3a2a, 0.5)).obj("stick_cap", r, True)
+    torus(0.018, 0.005, 8, 4).rot("X", math.pi / 2).move(0.135, 0, 0).color(M(0x2a3a2a, 0.5)).obj("stick_loop", r)
+
+
 # ---------------------------------------------------------------- гавань: важке сміття, нафта, надувний мішок
 # Ці моделі в реальному розмірі (у грі не множаться на 1.6, як дрібне сміття). Початок координат — на дні.
 # Авто й контейнер світлі: гра фарбує кожен екземпляр своїм кольором.
@@ -1874,12 +2013,17 @@ build_urchin()
 build_octopus()
 build_starfish()
 build_conger()
+build_angler()
+build_squid()
+build_glow_jelly()
+build_seapen()
 build_diver()
 build_bags()
 build_boat()
 build_trash()
 build_reef_trash()
 build_kelp_trash()
+build_trench_trash()
 build_heavy()
 build_piling()
 build_wreck()
