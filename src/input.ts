@@ -48,6 +48,10 @@ export class Input {
   private downT = 0;
   private moved = false;
   private everLocked = false;
+  /** Курсор відпустила гра (магазин, діалог), а не гравець через Esc — захоплюємо знову самі, без кліку. */
+  private relockWanted = false;
+  private releasing = false;
+  private lockAt = -1e9;
   /** false — браузер/сайт не дає захопити курсор; тоді лишається огляд правою кнопкою і Q/R. */
   lockAvailable = true;
 
@@ -74,11 +78,16 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
     document.addEventListener('pointerlockchange', () => {
-      if (this.locked) this.everLocked = true;
+      this.lockAt = -1e9;
+      if (this.locked) this.everLocked = this.relockWanted = true;
+      else if (this.releasing) this.releasing = false;
+      else this.relockWanted = false; // Esc чи інше вікно — гравець сам забрав курсор, не нав'язуємо
       this.cross.classList.toggle('on', this.locked);
       this.lookDX = this.lookDY = 0;
     });
     document.addEventListener('pointerlockerror', () => {
+      this.lockAt = -1e9;
+      this.relockWanted = false; // без кліку браузер не дав — далі підказка «клацни»
       if (!this.everLocked) this.lockAvailable = false;
     });
 
@@ -242,19 +251,36 @@ export class Input {
   }
 
   lock(): void {
-    if (this.locked || !this.canLock || !this.target.requestPointerLock) return;
+    // Запит уже в дорозі (відповідь приходить подією) — не повторюємо щокадру
+    if (this.locked || performance.now() - this.lockAt < 1000 || !this.canLock || !this.target.requestPointerLock) return;
+    this.lockAt = performance.now();
     try {
       // Може відмовити (iframe без дозволу, щойно натиснули Esc) — тоді лишається огляд правою кнопкою
       const r = this.target.requestPointerLock() as unknown as Promise<void> | undefined;
       r?.catch?.(() => {});
     } catch {
-      /* не підтримується */
+      this.lockAt = -1e9; // не підтримується
     }
   }
 
   /** Повернути курсор (діалог, магазин біля кошика). */
   unlock(): void {
-    if (this.locked) document.exitPointerLock();
+    if (!this.locked) return;
+    this.releasing = true;
+    document.exitPointerLock();
+  }
+
+  /**
+   * Знову захопити курсор, якщо його відпускала гра. Браузер дозволяє це без кліку,
+   * коли курсор звільнили через exitPointerLock(); не дозволить — покажемо підказку.
+   */
+  relock(): void {
+    if (this.relockWanted) this.lock();
+  }
+
+  /** Курсор ось-ось захопиться знову сам — підказка «клацни» не потрібна. */
+  get relocking(): boolean {
+    return this.relockWanted && !this.locked;
   }
 
   /** Підказка «клацни, щоб керувати камерою»; null — сховати. */

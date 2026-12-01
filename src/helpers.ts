@@ -27,6 +27,8 @@ interface Turtle extends Mover {
 
 export interface HelperCtx {
   diver: THREE.Vector3;
+  /** Швидкість водолаза: прибиральники її враховують, щоб не відставати. */
+  diverVel: THREE.Vector3;
   /** Точка над кошиком. */
   base: THREE.Vector3;
   /** Вільні місця в мішку з урахуванням резерву. */
@@ -54,13 +56,19 @@ function mover(at: THREE.Vector3): Mover {
   return { pos: at.clone(), vel: new THREE.Vector3(), yaw: 0, pitch: 0 };
 }
 
-/** Плавно веде до цілі; повертає відстань до неї. */
-function steer(m: Mover, to: THREE.Vector3, maxSpeed: number, dt: number, accel = 4): number {
+/** Плавно веде до цілі; toVel — швидкість цілі, якщо вона сама рухається. Повертає відстань до цілі. */
+function steer(m: Mover, to: THREE.Vector3, maxSpeed: number, dt: number, accel = 4, toVel?: THREE.Vector3): number {
   tmp.subVectors(to, m.pos);
   const d = tmp.length();
   const sp = Math.min(maxSpeed, d * 2.5);
   if (d > 1e-4) tmp.multiplyScalar(sp / d);
   else tmp.set(0, 0, 0);
+  // Біля рухомої цілі не гальмуємо до нуля, а пливемо з нею — інакше відстаємо на сталу відстань
+  if (toVel) {
+    tmp.add(toVel);
+    const s = tmp.length();
+    if (s > maxSpeed) tmp.multiplyScalar(maxSpeed / s);
+  }
   m.vel.lerp(tmp, 1 - Math.exp(-dt * accel));
   m.pos.addScaledVector(m.vel, dt);
   const floor = heightAt(m.pos.x, m.pos.z);
@@ -175,12 +183,18 @@ export class Helpers {
   }
 
   private updateCleaners(dt: number, ctx: HelperCtx, out: HelperOut): void {
-    const { diver, trash } = ctx;
+    const { diver, diverVel, trash } = ctx;
     const n = this.cleaners.length;
     let free = ctx.free;
+    // Водолаз із прокачаними ластами (чи на дельфіні) швидший за рибок — тоді вони пливуть ще швидше за нього
+    const vd = Math.hypot(diverVel.x, diverVel.z);
+    const base = Math.max(CLEANERS.speed, vd * 1.3);
     this.cleaners.forEach((c, i) => {
-      let speed = CLEANERS.speed;
+      let speed = base;
+      let follow: THREE.Vector3 | undefined;
       if (c.state === 'follow') {
+        follow = diverVel;
+        speed = Math.max(base, vd + 4);
         const a = this.t * 1.3 + (i / n) * Math.PI * 2;
         target.set(diver.x + Math.cos(a) * 1.8, diver.y + 0.5 + Math.sin(this.t * 2 + i) * 0.25, diver.z + Math.sin(a) * 1.8);
         c.think -= dt;
@@ -201,8 +215,10 @@ export class Helpers {
           c.state = 'bring';
         }
       } else if (c.state === 'bring' && c.item) {
+        // Із підібраним сміттям — одразу наздоганяє: що далі відстала, то швидше
         target.copy(diver);
-        speed *= 1.1;
+        follow = diverVel;
+        speed = Math.max(base * 1.1, vd + 6 + c.pos.distanceTo(diver));
         tmp.copy(c.pos).y -= 0.15;
         trash.moveTowed(c.item, tmp);
         if (c.pos.distanceTo(diver) < 0.75) {
@@ -212,7 +228,7 @@ export class Helpers {
           c.state = 'follow';
         }
       }
-      steer(c, target, speed, dt, 5);
+      steer(c, target, speed, dt, 5, follow);
       this.write(this.cleanerMesh, i, c, 0.5, Math.sin(this.t * 12 + i) * 0.15);
     });
     if (n) this.cleanerMesh.instanceMatrix.needsUpdate = true;

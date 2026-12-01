@@ -481,6 +481,16 @@ button.icon {
 .card.done em {
   color: #8ff5a8;
 }
+.card.ad {
+  border-color: #7fe3a0;
+}
+.card.ad em {
+  padding: 1px 10px;
+  border-radius: 999px;
+  background: linear-gradient(#5fd38a, #2c9e60);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(95, 211, 138, 0.6);
+}
 .pips {
   display: flex;
   gap: 2px;

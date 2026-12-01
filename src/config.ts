@@ -36,34 +36,35 @@ export type UpgradeId = 'oxygen' | 'cargo' | 'speed' | 'magnet' | 'suit' | 'lift
 
 export interface UpgradeDef {
   id: UpgradeId;
-  baseCost: number;
-  growth: number;
-  /** Найвищий рівень залежно від найдальшого відкритого регіону (індекс у REGION_IDS). */
-  maxLevel: number[];
+  /**
+   * Ціни рівнів, що відкриваються в кожному морі (по порядку REGION_IDS): скільки чисел — стільки нових рівнів.
+   * Ціна рівня ≈ дохід за 1–2 пірнання в тому морі; перевірка — `node scripts/balance.ts`.
+   */
+  costs: number[][];
 }
 
 export const UPGRADES: UpgradeDef[] = [
-  { id: 'oxygen', baseCost: 8, growth: 1.6, maxLevel: [8, 10, 12, 14, 15] },
-  { id: 'cargo', baseCost: 6, growth: 1.6, maxLevel: [8, 10, 12, 14, 15] },
-  { id: 'speed', baseCost: 10, growth: 1.7, maxLevel: [6, 8, 9, 10] },
-  { id: 'magnet', baseCost: 25, growth: 1.5, maxLevel: [6, 8, 9, 10] },
+  { id: 'oxygen', costs: [[16, 22, 30, 40, 52, 66, 82, 100], [380, 480], [740, 880], [1100, 1300], [1700]] },
+  { id: 'cargo', costs: [[14, 18, 26, 36, 48, 62, 78, 96], [340, 440], [680, 820], [1000, 1200], [1600]] },
+  { id: 'speed', costs: [[20, 30, 42, 56, 72, 90], [400, 500], [860], [1250]] },
+  { id: 'magnet', costs: [[40, 55, 70, 90, 110, 130], [420, 540], [880], [1300]] },
   // Гідрокостюм з'являється в магазині, коли гравець дістався холодного моря
-  { id: 'suit', baseCost: 60, growth: 1.6, maxLevel: [0, 0, SUIT_MAX] },
+  { id: 'suit', costs: [[], [], [250, 400, 580, 800]] },
   // Надувні мішки й розпилювач — у гавані; рівень мішків = скільки їх береш у пірнання
-  { id: 'lift', baseCost: 150, growth: 1.7, maxLevel: [0, 0, 0, 4] },
-  { id: 'sprayer', baseCost: 120, growth: 1.6, maxLevel: [0, 0, 0, 4] },
+  { id: 'lift', costs: [[], [], [], [350, 600, 900, 1300]] },
+  { id: 'sprayer', costs: [[], [], [], [300, 500, 800, 1100]] },
   // Западина: ліхтар є з першого пірнання (рівень 0), покращення — довше світить і далі; балон — менше тисне глибина
-  { id: 'lamp', baseCost: 150, growth: 1.6, maxLevel: [0, 0, 0, 0, 5] },
-  { id: 'deep', baseCost: 220, growth: 1.7, maxLevel: [0, 0, 0, 0, DEEP_MAX] },
+  { id: 'lamp', costs: [[], [], [], [], [350, 600, 900, 1150, 1400]] },
+  { id: 'deep', costs: [[], [], [], [], [500, 800, 1150, 1500]] },
 ];
 
 /** Найвищий доступний рівень спорядження; `tier` — індекс найдальшого регіону, де вже був гравець. */
 export function gearCap(def: UpgradeDef, tier: number): number {
-  return def.maxLevel[clamp(tier, 0, def.maxLevel.length - 1)];
+  return def.costs.slice(0, tier + 1).reduce((n, c) => n + c.length, 0);
 }
 
 export function upgradeCost(def: UpgradeDef, level: number): number {
-  return Math.round(def.baseCost * Math.pow(def.growth, level));
+  return def.costs.flat()[level] ?? Infinity;
 }
 
 export type Levels = Record<UpgradeId, number>;
@@ -112,17 +113,64 @@ export const SALVAGE = {
 /** Розпилювач: дальність від краю плями (м) і швидкість розчинення (частка за секунду). */
 export const sprayStats = (level: number) => ({ range: 2.5 + 0.5 * level, rate: 0.25 + 0.12 * level });
 
+// ---------- сміття ----------
+
+export interface TrashStats {
+  slots: number;
+  value: number;
+  /** Імовірність, що предмет дрейфує в товщі води, а не лежить на дні. */
+  float: number;
+  /** Скільки «важить» предмет у чистоті поясу (звичайне сміття — 1). */
+  clean?: number;
+  /** lift — піднімається надувними мішками (bags — скільки треба), oil — розчиняється розпилювачем. */
+  special?: 'lift' | 'oil';
+  bags?: number;
+  /** Масштаб моделі: дрібне сміття збільшене в 1.6 раза, щоб його було видно; важке — у реальному розмірі. */
+  size?: number;
+  /** Приблизний радіус (м) і висота (м) — для вибору кліком і взаємодії. */
+  radius?: number;
+  height?: number;
+  /** Кольори екземплярів (авто й контейнери різнобарвні). */
+  tints?: number[];
+}
+
+/** Властивості кожного типу сміття; де і як часто він трапляється — у REGION.trash. */
+export const TRASH_STATS: Record<string, TrashStats> = {
+  trash_bottle: { slots: 1, value: 1, float: 0.35 },
+  trash_can: { slots: 1, value: 1, float: 0.1 },
+  trash_bag: { slots: 1, value: 2, float: 0.7 },
+  trash_rings: { slots: 1, value: 2, float: 0.8 },
+  trash_tire: { slots: 2, value: 4, float: 0 },
+  trash_barrel: { slots: 3, value: 7, float: 0 },
+  trash_flipflop: { slots: 1, value: 1, float: 0.6 },
+  trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
+  trash_line: { slots: 1, value: 2, float: 0.5 },
+  trash_buoy: { slots: 1, value: 2, float: 0.9 },
+  trash_crate: { slots: 2, value: 4, float: 0 },
+  trash_trap: { slots: 2, value: 5, float: 0 },
+  trash_lightstick: { slots: 1, value: 2, float: 0.3 },
+  heavy_car: { slots: 0, value: 10, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
+  heavy_container: { slots: 0, value: 14, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
+  oil_slick: { slots: 0, value: 8, float: 1, clean: 3, special: 'oil', size: 1, radius: 1.5, height: 0 },
+};
+
+/** Ціна предмета: що далі від берега й що дальше море, то дорожче. */
+export const trashValue = (base: number, z: number) => Math.max(1, Math.round(base * (1 + z / 45) * REGION.valueMul));
+
 // ---------- збирання рукою і автосітка за рекламу ----------
 
 /** Наскільки далеко дотягується рука водолаза (по горизонталі / по висоті). */
 export const HAND = { reach: 3.2, vertical: 5 };
 /** Автосітка за перегляд реклами: тривалість і радіус. */
 export const AD_NET = { seconds: 90, radius: 4 };
+/** Рівень спорядження за перегляд реклами (замість ціни на картці): не частіше ніж раз на cooldown секунд. */
+export const AD_UPGRADE = { cooldown: 120 };
 
 // ---------- помічники ----------
 
-export const CLEANERS = { max: 6, seekRadius: 8, speed: 7.5 };
-export const cleanerCost = (owned: number) => Math.round(15 * Math.pow(1.6, owned));
+const CLEANER_COSTS = [20, 30, 42, 56, 72, 90];
+export const CLEANERS = { max: CLEANER_COSTS.length, seekRadius: 8, speed: 7.5 };
+export const cleanerCost = (owned: number) => CLEANER_COSTS[owned] ?? Infinity;
 export const TURTLE = { speed: 3.4, range: 40 };
 export const DOLPHIN = { towSpeed: 14, cooldown: 30 };
 
@@ -349,9 +397,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     jellies: [0, 4, 6, 6],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
-      { z: 48, cost: 50, needBand: 0, needClean: 0.5 },
-      { z: 93, cost: 140, needBand: 1, needClean: 0.5 },
-      { z: 137, cost: 280, needBand: 2, needClean: 0.5 },
+      { z: 48, cost: 60, needBand: 0, needClean: 0.5 },
+      { z: 93, cost: 130, needBand: 1, needClean: 0.5 },
+      { z: 137, cost: 240, needBand: 2, needClean: 0.5 },
     ],
     nets: [
       { x: -10, z: 62, animal: 'turtle' },
@@ -386,9 +434,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     jellies: [2, 4, 6, 8],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
-      { z: 45, cost: 120, needBand: 0, needClean: 0.5 },
+      { z: 45, cost: 150, needBand: 0, needClean: 0.5 },
       { z: 92, cost: 300, needBand: 1, needClean: 0.5 },
-      { z: 136, cost: 550, needBand: 2, needClean: 0.5 },
+      { z: 136, cost: 500, needBand: 2, needClean: 0.5 },
     ],
     nets: [
       { x: -9, z: 70, animal: 'turtle' },
@@ -423,9 +471,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     jellies: [2, 4, 6, 6],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
-      { z: 45, cost: 250, needBand: 0, needClean: 0.5 },
-      { z: 92, cost: 600, needBand: 1, needClean: 0.5 },
-      { z: 136, cost: 1000, needBand: 2, needClean: 0.5 },
+      { z: 45, cost: 200, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 450, needBand: 1, needClean: 0.5 },
+      { z: 136, cost: 800, needBand: 2, needClean: 0.5 },
     ],
     nets: [
       { x: -10, z: 58, animal: 'turtle' },
@@ -467,9 +515,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     jellies: [2, 4, 6, 6],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
-      { z: 45, cost: 400, needBand: 0, needClean: 0.5 },
-      { z: 92, cost: 900, needBand: 1, needClean: 0.5 },
-      { z: 140, cost: 1500, needBand: 2, needClean: 0.5 },
+      { z: 45, cost: 350, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 750, needBand: 1, needClean: 0.5 },
+      { z: 140, cost: 1200, needBand: 2, needClean: 0.5 },
     ],
     nets: [
       { x: -20, z: 66, animal: 'turtle' },
@@ -510,9 +558,9 @@ export const REGIONS: Record<RegionId, RegionDef> = {
     jellies: [0, 3, 5, 5],
     anchors: [
       { z: 0, cost: 0, needBand: -1, needClean: 0 },
-      { z: 45, cost: 600, needBand: 0, needClean: 0.5 },
-      { z: 92, cost: 1300, needBand: 1, needClean: 0.5 },
-      { z: 140, cost: 2200, needBand: 2, needClean: 0.5 },
+      { z: 45, cost: 500, needBand: 0, needClean: 0.5 },
+      { z: 92, cost: 1000, needBand: 1, needClean: 0.5 },
+      { z: 140, cost: 1600, needBand: 2, needClean: 0.5 },
     ],
     nets: [
       { x: -14, z: 70, animal: 'turtle' },

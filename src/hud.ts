@@ -7,8 +7,8 @@ export interface Card {
   title: string;
   desc: string;
   price: string;
-  /** buy — можна натиснути; off — бракує монет; done — інформаційна; locked — ще закрито. */
-  state: 'buy' | 'off' | 'done' | 'locked';
+  /** buy — можна натиснути; ad — монет бракує, але можна за рекламу; off — бракує монет; done — інформаційна; locked — ще закрито. */
+  state: 'buy' | 'ad' | 'off' | 'done' | 'locked';
   pips?: [number, number];
 }
 
@@ -216,7 +216,7 @@ export class Hud {
           const pips = c.pips
             ? `<span class="pips">${'<i class="f"></i>'.repeat(c.pips[0])}${'<i></i>'.repeat(c.pips[1] - c.pips[0])}</span>`
             : '';
-          return `<button class="card ${c.state}" data-act="${c.act}" ${c.state === 'buy' ? '' : 'disabled'}>
+          return `<button class="card ${c.state}" data-act="${c.act}" ${c.state === 'buy' || c.state === 'ad' ? '' : 'disabled'}>
             <b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${esc(c.price)}</em></button>`;
         })
         .join(''),

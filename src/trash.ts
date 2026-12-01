@@ -1,49 +1,10 @@
 import * as THREE from 'three';
-import { WORLD, BAND_COUNT, REGION, bandOf, type TrashSpawn } from './config';
+import { WORLD, BAND_COUNT, REGION, TRASH_STATS, bandOf, trashValue, type TrashSpawn, type TrashStats } from './config';
 import { heightAt } from './world';
 import { glows, model } from './assets';
 import { modelMaterial } from './water';
 import { clearOf } from './wreck';
 import { CulledMesh } from './cull';
-
-interface TrashStats {
-  slots: number;
-  value: number;
-  /** Імовірність, що предмет дрейфує в товщі води, а не лежить на дні. */
-  float: number;
-  /** Скільки «важить» предмет у чистоті поясу (звичайне сміття — 1). */
-  clean?: number;
-  /** lift — піднімається надувними мішками (bags — скільки треба), oil — розчиняється розпилювачем. */
-  special?: 'lift' | 'oil';
-  bags?: number;
-  /** Масштаб моделі: дрібне сміття збільшене в 1.6 раза, щоб його було видно; важке — у реальному розмірі. */
-  size?: number;
-  /** Приблизний радіус (м) і висота (м) — для вибору кліком і взаємодії. */
-  radius?: number;
-  height?: number;
-  /** Кольори екземплярів (авто й контейнери різнобарвні). */
-  tints?: number[];
-}
-
-/** Властивості кожного типу сміття; де і як часто він трапляється — у REGION.trash. */
-const STATS: Record<string, TrashStats> = {
-  trash_bottle: { slots: 1, value: 1, float: 0.35 },
-  trash_can: { slots: 1, value: 1, float: 0.1 },
-  trash_bag: { slots: 1, value: 2, float: 0.7 },
-  trash_rings: { slots: 1, value: 2, float: 0.8 },
-  trash_tire: { slots: 2, value: 4, float: 0 },
-  trash_barrel: { slots: 3, value: 7, float: 0 },
-  trash_flipflop: { slots: 1, value: 1, float: 0.6 },
-  trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
-  trash_line: { slots: 1, value: 2, float: 0.5 },
-  trash_buoy: { slots: 1, value: 2, float: 0.9 },
-  trash_crate: { slots: 2, value: 4, float: 0 },
-  trash_trap: { slots: 2, value: 5, float: 0 },
-  trash_lightstick: { slots: 1, value: 2, float: 0.3 },
-  heavy_car: { slots: 0, value: 10, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
-  heavy_container: { slots: 0, value: 14, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
-  oil_slick: { slots: 0, value: 8, float: 1, clean: 3, special: 'oil', size: 1, radius: 1.5, height: 0 },
-};
 
 type TrashKind = TrashSpawn & TrashStats;
 
@@ -117,6 +78,8 @@ void main() {
 /** Усе сміття — по одному InstancedMesh на тип + один шар відблисків. */
 export class TrashField {
   readonly items: TrashItem[] = [];
+  /** Предмет зрушив зі свого місця (підібрали, підхопив помічник, почав спливати). */
+  onLeave: (it: TrashItem) => void = () => {};
   /** Місця мішка, зайняті предметами, що вже летять/пливуть до водолаза. */
   reserved = 0;
   private readonly meshes: THREE.InstancedMesh[] = [];
@@ -138,7 +101,7 @@ export class TrashField {
     const salvage = REGION.salvage ?? [];
     // Важке сміття й нафта ніколи не випадають випадково (minZ = ∞) — лише на місцях із REGION.salvage
     const extra = [...new Set(salvage.map((s) => s.model))].map((model) => ({ model, weight: 0, minZ: Infinity }));
-    this.kinds = [...REGION.trash, ...extra].map((t) => ({ ...t, ...STATS[t.model] }));
+    this.kinds = [...REGION.trash, ...extra].map((t) => ({ ...t, ...TRASH_STATS[t.model] }));
     const perKind = this.kinds.map(() => 0);
     const e = new THREE.Euler();
     for (let i = 0; i < count; i++) {
@@ -225,7 +188,7 @@ export class TrashField {
       quat,
       base: quat.clone(),
       band,
-      value: Math.max(1, Math.round(k.value * (1 + z / 45) * REGION.valueMul)),
+      value: trashValue(k.value, z),
       slots: k.slots,
       state: 'idle',
       reserved: false,
@@ -271,6 +234,7 @@ export class TrashField {
           this.reserve(it);
           this.setGlint(it, false);
           free -= it.slots;
+          this.onLeave(it);
         }
       } else if (it.state === 'flying') {
         it.pos.lerp(diver, k);
@@ -354,6 +318,7 @@ export class TrashField {
     it.state = 'flying';
     this.reserve(it);
     this.setGlint(it, false);
+    this.onLeave(it);
     return true;
   }
 
@@ -386,6 +351,7 @@ export class TrashField {
   startLift(it: TrashItem): void {
     it.state = 'lifting';
     this.setGlint(it, false);
+    this.onLeave(it);
   }
 
   /** Записати поточні pos/quat предмета на екран. */
@@ -401,6 +367,7 @@ export class TrashField {
 
   /** Помічник підхопив предмет і несе його. */
   tow(it: TrashItem, p: THREE.Vector3): void {
+    this.onLeave(it);
     it.state = 'towed';
     this.moveTowed(it, p);
   }

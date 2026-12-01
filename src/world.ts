@@ -283,6 +283,8 @@ export interface World {
   readonly intake: THREE.Vector3;
   /** Клапани балонів: звідси йдуть бульбашки під час заправки. */
   readonly vent: THREE.Vector3;
+  /** Віха чистоти: на мить яскравіше сонце, промені й каустики, вода прозоріша. */
+  flash(): void;
 }
 
 export function createWorld(scene: THREE.Scene, rand: () => number): World {
@@ -484,20 +486,26 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const SNOW_COL = new THREE.Color(0xcfe8e0);
   const PLANKTON = new THREE.Color(0x6fd8ff);
   let t = 0;
+  let pulse = 0;
 
   return {
     setBase,
     intake,
     vent,
+    flash() {
+      pulse = 1;
+    },
     update(dt, camera, c, depth, dark) {
       t += dt;
       const k = 1 - Math.exp(-dt * 2);
+      pulse = Math.max(0, pulse - dt / 2);
+      const glow = pulse * pulse;
 
       // Атмосфера: брудно-зелена → прозоро-бірюзова; глибше — темніше
       fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85)).lerp(ABYSS, dark);
       fog.color.lerp(fogTarget, k);
       bg.copy(fog.color);
-      const densTarget = 0.05 + (0.018 - 0.05) * c + depth * 0.0005 + dark * 0.02;
+      const densTarget = (0.05 + (0.018 - 0.05) * c + depth * 0.0005 + dark * 0.02) * (1 - 0.35 * glow);
       fog.density += (densTarget - fog.density) * k;
       fogOut.copy(fog.color).convertLinearToSRGB();
       backdrop.color.copy(fogOut);
@@ -508,12 +516,12 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       // У темряві дно не тонуємо брудом: його й так ледь видно, а в промені ліхтаря воно має читатись
       terrainMat.color.copy(DIRTY_TINT).lerp(WHITE, c + (1 - c) * dark * 0.8);
       // У темряві денне світло майже зникає — лишаються ліхтар, маяк станції й світні істоти
-      sun.intensity = (0.8 + 0.8 * c) * (1 - dark);
-      hemi.intensity = 1.4 * (1 - 0.94 * dark);
-      WATER.caustic.value = (0.25 + 0.85 * c) * (1 - dark);
+      sun.intensity = (0.8 + 0.8 * c) * (1 - dark) * (1 + 0.7 * glow);
+      hemi.intensity = 1.4 * (1 - 0.94 * dark) * (1 + 0.25 * glow);
+      WATER.caustic.value = (0.25 + 0.85 * c) * (1 - dark) * (1 + 0.8 * glow);
       if (beacons) beacons.update(t, dark);
 
-      const shaftK = (0.04 + 0.2 * c) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark);
+      const shaftK = (0.04 + 0.2 * c + 0.35 * glow) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark);
       for (const s of shafts) {
         s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
         s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));

@@ -18,6 +18,7 @@ import {
   statsFor,
   HAND,
   AD_NET,
+  AD_UPGRADE,
   DOLPHIN,
   SALVAGE,
   LAMP,
@@ -50,6 +51,7 @@ import { Hud, type Card, type ShopTab } from './hud';
 import { loadModels } from './assets';
 import { WATER, setWaterQuality } from './water';
 import { Bubbles } from './bubbles';
+import { Fx } from './fx';
 import { Salvage } from './salvage';
 import { clearOf, collide, inWreck } from './wreck';
 import { updateView, view } from './view';
@@ -112,6 +114,10 @@ function start(): void {
   const helpers = new Helpers(scene);
   const diver = new Diver(scene);
   const bubbles = new Bubbles(scene);
+  const fx = new Fx(scene);
+  // Де лежало сміття — іскри чистого піску; корал ожив — іскри його кольору
+  trash.onLeave = (it) => fx.sparkle(it.pos, it.special ? 18 : 12, undefined, it.special ? 1.6 : 0.6);
+  life.onBloom = (p, color) => fx.sparkle(p, 8, color, 0.9);
   const salvage = new Salvage(scene, trash, bubbles);
   // Западина: ліхтар водолаза (у морях без темряви його немає взагалі — і зайвих світел у шейдерах теж)
   const lamp = REGION.dark ? new Lamp(scene) : null;
@@ -246,6 +252,18 @@ function start(): void {
   }
 
   // ---------- магазин ----------
+  /** Скільки секунд до наступного рівня за рекламу. */
+  let adUpgradeWait = 0;
+  /** Замість ціни, на яку бракує монет, — рівень за рекламу (після першої здачі сміття, не частіше за AD_UPGRADE.cooldown). */
+  const adOffer = () => platform.rewardedAvailable && adUpgradeWait <= 0 && S.tutorial >= 2 && !adPlaying;
+  /** Картка покупки: є монети — купити; бракує — реклама, якщо можна. */
+  const priced = (act: string, cost: number): Pick<Card, 'act' | 'price' | 'state'> =>
+    S.coins >= cost
+      ? { act, price: `💰 ${cost}`, state: 'buy' }
+      : adOffer()
+        ? { act: `ad:${act}`, price: L.adFree, state: 'ad' }
+        : { act, price: `💰 ${cost}`, state: 'off' };
+
   hud.shopCards = (tab: ShopTab): Card[] => {
     if (tab === 'gear') {
       // Спорядження, яке ще не відкрилось (гідрокостюм до холодного моря), не показуємо
@@ -253,14 +271,11 @@ function start(): void {
         const lvl = S.levels[u.id];
         const cap = Math.max(lvl, gearCap(u, gearTier()));
         const max = lvl >= cap;
-        const cost = upgradeCost(u, lvl);
         const [name, desc] = L.upgrades[u.id];
         return {
-          act: `buy:${u.id}`,
           title: name,
           desc: u.id === 'magnet' && lvl === 0 ? L.autoNetDesc : desc,
-          price: max ? L.max : `💰 ${cost}`,
-          state: max ? 'done' : S.coins >= cost ? 'buy' : 'off',
+          ...(max ? { act: `buy:${u.id}`, price: L.max, state: 'done' } : priced(`buy:${u.id}`, upgradeCost(u, lvl))),
           pips: [lvl, cap],
         };
       });
@@ -268,16 +283,17 @@ function start(): void {
     if (tab === 'helpers') {
       const turtles = REGION_IDS.reduce((n, id) => n + REGIONS[id].nets.filter((t) => t.animal === 'turtle').length, 0);
       const cleanerOk = foundAnywhere('cleaner');
-      const cCost = cleanerCost(S.cleaners);
       const cMax = S.cleaners >= CLEANERS.max;
       const netZone = (a: Animal) => netWhere(a) ?? '';
       return [
         {
-          act: 'cleaner',
           title: `🐟 ${S.cleaners}/${CLEANERS.max}`,
           desc: L.species.cleaner[0],
-          price: !cleanerOk ? L.cleanerLocked : cMax ? L.max : `💰 ${cCost}`,
-          state: !cleanerOk ? 'locked' : cMax ? 'done' : S.coins >= cCost ? 'buy' : 'off',
+          ...(!cleanerOk
+            ? { act: 'cleaner', price: L.cleanerLocked, state: 'locked' }
+            : cMax
+              ? { act: 'cleaner', price: L.max, state: 'done' }
+              : priced('cleaner', cleanerCost(S.cleaners))),
         },
         {
           act: 'turtle',
@@ -320,9 +336,9 @@ function start(): void {
     });
   };
 
-  function buyUpgrade(id: UpgradeId): void {
+  function buyUpgrade(id: UpgradeId, free = false): void {
     const def = UPGRADES.find((u) => u.id === id)!;
-    const cost = upgradeCost(def, S.levels[id]);
+    const cost = free ? 0 : upgradeCost(def, S.levels[id]);
     if (S.levels[id] >= gearCap(def, gearTier()) || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
     S.levels[id]++;
@@ -334,14 +350,28 @@ function start(): void {
     markDirty();
   }
 
-  function buyCleaner(): void {
-    const cost = cleanerCost(S.cleaners);
+  function buyCleaner(free = false): void {
+    const cost = free ? 0 : cleanerCost(S.cleaners);
     if (!foundAnywhere('cleaner') || S.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
     S.cleaners++;
     helpers.setCleaners(S.cleaners, diver.pos);
     audio.play('buy');
     markDirty();
+  }
+
+  /** Рівень за перегляд реклами; `act` — те саме, що на звичайній покупці. */
+  function adUpgrade(act: string): void {
+    if (!adOffer()) return audio.play('deny');
+    adUpgradeWait = AD_UPGRADE.cooldown; // кнопки реклами ховаються одразу — двічі не натиснеш
+    void platform.rewarded().then((ok) => {
+      if (!ok) {
+        adUpgradeWait = 15;
+        hud.toast(L.adFail, 2.5, 'warn');
+      } else if (act === 'cleaner') buyCleaner(true);
+      else buyUpgrade(act.slice(4) as UpgradeId, true);
+      hud.refreshShop();
+    });
   }
 
   function anchorAction(i: number): void {
@@ -405,6 +435,7 @@ function start(): void {
     audio.unlock();
     if (act.startsWith('buy:')) buyUpgrade(act.slice(4) as UpgradeId);
     else if (act === 'cleaner') buyCleaner();
+    else if (act.startsWith('ad:')) adUpgrade(act.slice(3));
     else if (act.startsWith('anchor:')) anchorAction(Number(act.slice(7)));
     else if (act.startsWith('region:')) travel(act.slice(7) as RegionId);
     else if (act === 'log') {
@@ -517,6 +548,7 @@ function start(): void {
   function discover(sp: SpeciesDef): void {
     if (species.has(sp.id)) return;
     species.add(sp.id);
+    life.reveal(sp.id, diver.pos);
     const bonus = speciesBonus(sp.band);
     S.coins += bonus;
     hud.toast(fmt(L.newSpecies, { name: L.species[sp.id][0], n: bonus }), 3.2, 'good');
@@ -528,8 +560,14 @@ function start(): void {
   function checkProgress(): void {
     progressDirty = false;
     bands = trash.cleanliness();
+    let bloom = false;
     bands.forEach((b, i) => {
       const q = Math.floor(b * 4 + 1e-6);
+      if (RS.milestones[i] < q) {
+        // Від водолаза розходиться хвиля: корали й трава зони оживають, коли вона до них дійде
+        life.wave(i, diver.pos);
+        bloom = true;
+      }
       while (RS.milestones[i] < q) {
         const m = ++RS.milestones[i];
         const bonus = milestoneBonus(i, m);
@@ -538,10 +576,17 @@ function start(): void {
         if (m === 4) {
           RS.zoneDoneAt[i] = S.time;
           platform.happytime();
+          life.parade(i, diver.pos); // зону очищено — усі її мешканці пропливають повз водолаза
         }
         markDirty();
       }
     });
+    if (bloom) {
+      fx.wave(diver.pos);
+      world.flash();
+      bubbles.emit(diver.pos, 26, 1.4, 1.3);
+      audio.play('bloom');
+    }
     for (const sp of SPECIES) if (sp.at !== null && bands[sp.band] >= sp.at) discover(sp);
     const clean = regionClean(REGION.id);
     if (Math.abs(clean - RS.clean) > 1e-4) {
@@ -690,6 +735,7 @@ function start(): void {
     renderer.setSize(view.w, view.h);
     trash.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
     bubbles.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
+    fx.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
   }
   addEventListener('resize', resize);
   resize();
@@ -856,7 +902,6 @@ function start(): void {
   // ---------- цикл ----------
   let T = 0;
   let atBase = true;
-  let wasAtBase = true;
   let fadeIn = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -888,6 +933,7 @@ function start(): void {
     const iv = input.vector;
     if (goTo && (goTo.state !== 'idle' || iv.x !== 0 || iv.y !== 0 || towing || paused || faint > 0)) goTo = null;
     if (netBoost > 0 && !paused) netBoost = Math.max(0, netBoost - dt);
+    if (adUpgradeWait > 0 && (adUpgradeWait -= dt) <= 0) hud.refreshShop();
     const magnet = netBoost > 0 ? Math.max(stats.magnet, AD_NET.radius) : stats.magnet;
     const autoTarget = towing ? base : goTo ? goTo.pos : null;
     const px = diver.pos.x;
@@ -926,7 +972,7 @@ function start(): void {
     if (!paused) {
       out.toDiver.length = 0;
       out.delivered.length = 0;
-      helpers.update(dt, { diver: diver.pos, base, free: stats.cargo - cargoUsed() - trash.reserved, active: live && !atBase, trash }, out);
+      helpers.update(dt, { diver: diver.pos, diverVel: diver.vel, base, free: stats.cargo - cargoUsed() - trash.reserved, active: live && !atBase, trash }, out);
       if (out.toDiver.length) {
         cargo.push(...out.toDiver);
         audio.play('pickup');
@@ -1087,6 +1133,7 @@ function start(): void {
     const c = cleanlinessAt(diver.pos.z, bands);
     life.update(dt, bands, (id) => species.has(id));
     world.update(dt, camera, c, depth, dark);
+    fx.update(dt, (scene.fog as THREE.FogExp2).density);
     placeCamera(dt);
     lamp?.update(dt, { head: mouth.copy(diver.pos).setY(diver.pos.y + 0.35), yaw: camYawShown, vel: diver.vel, dark, on: lampLit, charge: battery / stats.lamp, range: stats.lampRange });
     // Відеокарті — лише видимі екземпляри; далі за ~2.4/густину туман ховає все
@@ -1094,11 +1141,12 @@ function start(): void {
     updateArrow(dt, full);
 
     hud.showShop(atBase && live);
-    // ПК: курсор потрібен у діалогах і біля кошика (магазин) — відпускаємо; далі гравець клацає по грі
-    input.canLock = live;
-    if (!live || (atBase && !wasAtBase)) input.unlock();
-    wasAtBase = atBase;
-    input.setLockHint(!isTouch && input.lockAvailable && live && !atBase && !input.locked ? L.clickToLook : null);
+    // ПК: курсор потрібен у діалогах і біля кошика (магазин) — відпускаємо; відплив від кошика чи закрив діалог —
+    // захоплюємо знову самі, без зайвого кліку (якщо гравець не відпустив його сам через Esc)
+    input.canLock = live && !atBase;
+    if (!live || atBase) input.unlock();
+    else input.relock();
+    input.setLockHint(!isTouch && input.lockAvailable && live && !atBase && !input.locked && !input.relocking ? L.clickToLook : null);
     hud.setOxygen(oxygen / stats.oxygen);
     hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
     hud.setLift(salvage.any ? bags : null, S.levels.lift);
@@ -1249,6 +1297,7 @@ function start(): void {
         helpers,
         jellies,
         life,
+        fx,
         get bands() {
           return bands;
         },
