@@ -4,6 +4,7 @@ import { heightAt } from './world';
 import { glows, model } from './assets';
 import { modelMaterial } from './water';
 import { clearOf } from './wreck';
+import { clearOfRocks } from './rocks';
 import { CulledMesh } from './cull';
 
 type TrashKind = TrashSpawn & TrashStats;
@@ -111,15 +112,20 @@ export class TrashField {
       [x, z] = clearOf(x, z, 0.8); // не в стінці корабля чи палі
       const kind = pickKind(this.kinds, z, rand);
       const k = this.kinds[kind];
-      const floor = heightAt(x, z);
       const floats = rand() < k.float;
-      const home = new THREE.Vector3(x, floor + 0.15, z);
-      let drift: TrashItem['drift'] = null;
-      if (floats) {
-        // Легке сміття дрейфує низько над дном, на висоті водолаза — не здається, що треба спливати
-        home.y = Math.min(floor + 1.1 + rand() * 1.3, WORLD.surfaceY - 0.6);
-        drift = [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28];
+      // Легке сміття дрейфує низько над дном, на висоті водолаза — не здається, що треба спливати
+      const lift = floats ? 1.1 + rand() * 1.3 : 0.15;
+      const drift: TrashItem['drift'] = floats ? [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28] : null;
+      const at = (x: number, z: number) => (floats ? Math.min(heightAt(x, z) + lift, WORLD.surfaceY - 0.6) : heightAt(x, z) + lift);
+      // Не всередині каміння: те, що лежить, — обабіч каменя; те, що дрейфує, — на своїй висоті, з запасом на розмах дрейфу
+      for (let n = 0; n < 2; n++) {
+        if (drift) {
+          const y = at(x, z);
+          [x, z] = clearOfRocks(x, z, Math.hypot(drift[0], drift[1]) + 0.3, y - 0.5, y + 0.5);
+        } else [x, z] = clearOfRocks(x, z, 0.5);
+        [x, z] = clearOf(x, z, 0.8);
       }
+      const home = new THREE.Vector3(x, at(x, z), z);
       e.set((rand() - 0.5) * 0.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.6);
       this.add(kind, home, z, e, drift, perKind);
     }

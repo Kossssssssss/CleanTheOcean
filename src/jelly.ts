@@ -4,6 +4,7 @@ import { heightAt } from './world';
 import { model } from './assets';
 import { patchMaterial } from './water';
 import { CulledMesh } from './cull';
+import { clearOfRocks, footprint, rockTop } from './rocks';
 
 interface Jelly {
   hx: number;
@@ -32,6 +33,9 @@ export class Jellies {
   private readonly sting: Sting = { hit: false, dx: 0, dz: 0 };
   private cooldown = 0;
   private t = 0;
+  /** Для каміння: радіус дзвона і на скільки центр має бути вище за верх каменя, щоб щупальця не зачіпали. */
+  private readonly rockR: number;
+  private readonly below: number;
 
   constructor(scene: THREE.Scene, rand: () => number) {
     REGION.jellies.forEach((n, band) => {
@@ -63,7 +67,12 @@ export class Jellies {
       }),
       { swim: 'jelly', amp: 0.12 },
     );
-    this.mesh = new CulledMesh(model('jelly'), mat, this.list.length);
+    const geo = model('jelly');
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    this.rockR = footprint(geo);
+    // Щупальця на піку пульсації видовжуються на 12% (див. scale в update)
+    this.below = -geo.boundingBox!.min.y * 1.12 + 0.1;
+    this.mesh = new CulledMesh(geo, mat, this.list.length);
     scene.add(this.mesh);
   }
 
@@ -78,10 +87,17 @@ export class Jellies {
       const on = bands[j.band] < j.threshold;
       j.vis += ((on ? 1 : 0) - j.vis) * Math.min(1, dt * 0.8);
       const a = this.t * 0.15 + j.ph;
-      const x = j.hx + Math.cos(a) * j.r;
-      const z = j.hz + Math.sin(a) * j.r;
+      let x = j.hx + Math.cos(a) * j.r;
+      let z = j.hz + Math.sin(a) * j.r;
+      // Камінь перепливає згори разом зі щупальцями; якщо він сягає майже поверхні — оминає збоку
+      const top = WORLD.surfaceY - 0.4;
+      let rock = rockTop(x, z, this.rockR) + this.below;
+      if (rock > top) {
+        [x, z] = clearOfRocks(x, z, this.rockR, top - this.below, top);
+        rock = rockTop(x, z, this.rockR) + this.below;
+      }
       const pulse = Math.sin(this.t * 2.6 + j.ph);
-      j.pos.set(x, heightAt(x, z) + j.y + pulse * 0.15, z);
+      j.pos.set(x, Math.max(heightAt(x, z) + j.y, rock) + pulse * 0.15, z);
 
       if (canSting && this.cooldown <= 0 && j.vis > 0.5) {
         const dx = diver.x - j.pos.x;

@@ -40,7 +40,7 @@ import { platform } from './platform';
 import { audio } from './audio';
 import { clearSave, defaultSave, loadSave, regionSave, writeSave } from './save';
 import { createWorld, heightAt, mulberry32, STATION_RADIUS } from './world';
-import { Diver } from './diver';
+import { BODY, Diver } from './diver';
 import { Input } from './input';
 import { TrashField, type TrashItem } from './trash';
 import { Life } from './life';
@@ -54,6 +54,7 @@ import { Bubbles } from './bubbles';
 import { Fx } from './fx';
 import { Salvage } from './salvage';
 import { clearOf, collide, inWreck } from './wreck';
+import { collideRocks, rockTop } from './rocks';
 import { updateView, view } from './view';
 import { cullInstances } from './cull';
 import { Lamp, darknessAt } from './dark';
@@ -699,13 +700,15 @@ function start(): void {
     const back = Math.max(2.5, Math.min(dist * Math.cos(orbit), up / Math.tan(Math.min(orbit, CAM_MIN_PITCH))));
     camWanted.set(camFocus.x - fx * back, camFocus.y + up, camFocus.z - fz * back);
     // Біля берега й стінок дно виходить із води — підсуваємо камеру ближче, щоб вона лишалась під водою
-    for (let i = 0; i < 14 && heightAt(camWanted.x, camWanted.z) + 0.8 > CAM_CEIL; i++) {
+    // Каміння для камери — те саме дно: над ним вона піднімається, а не заходить усередину
+    const ground = (x: number, z: number) => Math.max(heightAt(x, z), rockTop(x, z, 0.4));
+    for (let i = 0; i < 14 && ground(camWanted.x, camWanted.z) + 0.8 > CAM_CEIL; i++) {
       camWanted.x += fx * 0.5;
       camWanted.z += fz * 0.5;
     }
     [camWanted.x, camWanted.z] = clearOf(camWanted.x, camWanted.z, 0.6, false); // не всередині палі причалу
     camWanted.y = Math.min(camWanted.y, CAM_CEIL);
-    camWanted.y = Math.max(camWanted.y, heightAt(camWanted.x, camWanted.z) + 0.8);
+    camWanted.y = Math.max(camWanted.y, ground(camWanted.x, camWanted.z) + 0.8);
     camera.position.lerp(camWanted, ease(CAM_FOLLOW));
     // Центр екрана (приціл) — точка на дні попереду водолаза; що нижче камера, то далі. Водолаз — трохи нижче центру.
     const aim = 1.2 + 2.2 / Math.tan(Math.max(pitch, CAM_LOOK_FLOOR));
@@ -948,8 +951,10 @@ function start(): void {
       diver.pos.x *= STATION_RADIUS / sod;
       diver.pos.z = scz + (diver.pos.z - scz) * (STATION_RADIUS / sod);
     }
-    // І крізь стінки корабля та палі причалу; якщо довго впираємось, пливучи до цілі, — кидаємо ціль
-    stuck = collide(px, pz, diver.pos, diver.vel, 0.6) && goTo ? stuck + dt : 0;
+    // І крізь стінки корабля, палі причалу й каміння; якщо довго впираємось, пливучи до цілі, — кидаємо ціль
+    const walled = collide(px, pz, diver.pos, diver.vel, BODY.r);
+    const rocked = collideRocks(diver.pos, diver.vel, BODY.r, diver.pos.y - BODY.below, diver.pos.y + BODY.above);
+    stuck = (walled || rocked) && goTo ? stuck + dt : 0;
     if (stuck > 1.2) goTo = null;
     const depth = Math.max(0, Math.round(-diver.pos.y));
     atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;

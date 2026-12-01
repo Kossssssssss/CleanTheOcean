@@ -5,6 +5,7 @@ import { glows, model } from './assets';
 import { modelMaterial, type PatchOpts } from './water';
 import { inWreck } from './wreck';
 import { CulledMesh } from './cull';
+import { clearOfRocks, footprint, rockTop } from './rocks';
 
 const CORAL_COLORS = [0xff6f91, 0xff9f43, 0xb084f5, 0xffd166, 0x3dd6c4, 0xff5e5e];
 const DEAD = new THREE.Color(0x8d8a80);
@@ -126,6 +127,9 @@ interface Fauna {
   flyIn: number;
   /** Коли остання риба пропливла пряму й можна вертатись на маршрут. */
   flyEnd: number;
+  /** Для каміння: найбільший радіус тіла і на скільки центр має бути вище за верх каменя. */
+  r: number;
+  below: number;
 }
 
 function wrapAngle(a: number): number {
@@ -158,6 +162,7 @@ export class Life {
 
   private buildCorals(scene: THREE.Scene, rand: () => number): void {
     const geos = [model('coral_branch'), model('coral_brain'), model('coral_fan')];
+    const coralR = geos.map(footprint);
     const perMesh = geos.map(() => 0);
     const e = new THREE.Euler();
     for (let c = 0; c < REGION.flora.corals; c++) {
@@ -168,16 +173,19 @@ export class Life {
       const n = 2 + Math.floor(rand() * 4);
       const color = new THREE.Color(CORAL_COLORS[Math.floor(rand() * CORAL_COLORS.length)]);
       for (let i = 0; i < n; i++) {
-        const x = cx + (rand() - 0.5) * 3;
-        const z = cz + (rand() - 0.5) * 3;
+        let x = cx + (rand() - 0.5) * 3;
+        let z = cz + (rand() - 0.5) * 3;
         const mesh = Math.floor(rand() * geos.length);
         e.set((rand() - 0.5) * 0.5, rand() * Math.PI * 2, (rand() - 0.5) * 0.5);
+        const size = 0.7 + rand() * 0.9;
+        // Не всередині каміння: росте поруч (притулитись краєм — можна)
+        [x, z] = clearOfRocks(x, z, coralR[mesh] * size * 0.7);
         this.corals.push({
           mesh,
           index: perMesh[mesh]++,
           pos: new THREE.Vector3(x, heightAt(x, z) - 0.05, z),
           quat: new THREE.Quaternion().setFromEuler(e),
-          size: 0.7 + rand() * 0.9,
+          size,
           band: bandOf(z),
           threshold: (1 + Math.floor(rand() * 4)) / 4,
           color: color.clone().offsetHSL((rand() - 0.5) * 0.05, 0, 0),
@@ -201,7 +209,11 @@ export class Life {
       { caustics: true, ...SWIM[L.model], ...(glows(L.model) ? { glow: 1.2 } : {}) },
       { emissive: L.glow ?? 0x000000, emissiveIntensity: L.glow ? 0.6 : 0 },
     );
-    const mesh = new CulledMesh(model(L.model), mat, L.count);
+    const geo = model(L.model);
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const r = footprint(geo) * L.scale;
+    const below = -geo.boundingBox!.min.y * L.scale + 0.1;
+    const mesh = new CulledMesh(geo, mat, L.count);
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < L.count; i++) mesh.setMatrixAt(i, zero);
     scene.add(mesh);
@@ -275,7 +287,7 @@ export class Life {
         });
       }
     }
-    this.fauna.push({ def, mesh, agents, vis: 0, hidden: true, intro: -1, origin: new THREE.Vector3(), flyIn: 0, flyEnd: 0 });
+    this.fauna.push({ def, mesh, agents, vis: 0, hidden: true, intro: -1, origin: new THREE.Vector3(), flyIn: 0, flyEnd: 0, r, below });
   }
 
   /** Ламінарія на схилах і морська трава на мілині: брунатніють у брудній воді. */
@@ -290,6 +302,7 @@ export class Life {
       if (!k.count) continue;
       const mat = modelMaterial({ caustics: true, ...k.sway }, { side: THREE.DoubleSide });
       const mesh = new CulledMesh(model(k.name), mat, k.count);
+      const plantR = footprint(model(k.name));
       const n = k.count;
       const p: Plant = {
         mesh,
@@ -311,12 +324,15 @@ export class Life {
           cz = k.zMin + rand() * (k.zMax - k.zMin);
           for (let tries = 0; tries < 5 && Math.abs(cx) < 9; tries++) cx = (rand() * 2 - 1) * (WORLD.halfWidth - 8);
         }
-        const x = cx + (rand() - 0.5) * (k.name === 'kelp' ? 6 : 4);
-        const z = cz + (rand() - 0.5) * (k.name === 'kelp' ? 6 : 4);
+        let x = cx + (rand() - 0.5) * (k.name === 'kelp' ? 6 : 4);
+        let z = cz + (rand() - 0.5) * (k.name === 'kelp' ? 6 : 4);
+        const u = rand();
+        // Не проростає крізь каміння: стебло — обабіч каменя, листя може трохи торкатись
+        [x, z] = clearOfRocks(x, z, plantR * (k.name === 'kelp' ? 4 : 1 + u * 0.8) * 0.6);
         const floor = heightAt(x, z);
         let s: number;
-        if (k.name === 'kelp') s = Math.min(3 + rand() * ((REGION.flora.kelpMax ?? 7) - 3), -floor - 1.5);
-        else s = 1 + rand() * 0.8;
+        if (k.name === 'kelp') s = Math.min(3 + u * ((REGION.flora.kelpMax ?? 7) - 3), -floor - 1.5);
+        else s = 1 + u * 0.8;
         p.x[i] = x;
         p.y[i] = floor - 0.05;
         p.z[i] = z;
@@ -497,6 +513,7 @@ export class Life {
           pos.set(cx + Math.cos(ang) * r + Math.cos(a.ph) * s * 0.3, 0, cz + Math.sin(ang) * r - Math.sin(a.ph) * s * 0.3);
         } else pos.set(p.cx + Math.cos(a.ph) * (s + a.ox), 0, p.cz - Math.sin(a.ph) * (s + a.ox) + a.oz);
         if (w > 0) size = Math.min(1, Math.abs(w - 0.5) * 4);
+        [pos.x, pos.z] = clearOfRocks(pos.x, pos.z, f.r); // камінь оббігає збоку
         pos.y = heightAt(pos.x, pos.z) + 0.02;
         a.yaw = a.ph;
         roll = L.behavior === 'floor' ? Math.sin(t * 14 + a.ph) * 0.06 : 0;
@@ -506,8 +523,15 @@ export class Life {
         pos.z = p.cz + Math.sin(ang * 0.73 + p.ph2) * p.rz + a.oz + Math.cos(t * 0.8 + a.ph) * 0.25;
         pos.y = heightAt(pos.x, pos.z) + p.h + a.oy + Math.sin(t * 0.37 + p.ph) * p.hy;
         if (w > 0) pos.lerp(this.flyPos(f, a, i, this.e), w);
+        // Камінь перепливає згори; якщо він сягає майже поверхні — оминає збоку
+        const top = WORLD.surfaceY - 0.4;
+        let rock = rockTop(pos.x, pos.z, f.r) + f.below;
+        if (rock > top) {
+          [pos.x, pos.z] = clearOfRocks(pos.x, pos.z, f.r, top - f.below, top);
+          rock = rockTop(pos.x, pos.z, f.r) + f.below;
+        }
         const floor = heightAt(pos.x, pos.z);
-        pos.y = clamp(pos.y, floor + 0.4, WORLD.surfaceY - 0.4);
+        pos.y = clamp(Math.max(pos.y, rock), floor + 0.4, top);
         if (a.first) {
           a.prev.copy(pos);
           a.first = false;

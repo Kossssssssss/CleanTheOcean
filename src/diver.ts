@@ -3,6 +3,12 @@ import { WORLD, DOLPHIN, clamp } from './config';
 import { heightAt, floorAt, GroundRing } from './world';
 import { model } from './assets';
 import { modelMaterial } from './water';
+import { rockTop } from './rocks';
+
+/** Тіло водолаза для зіткнень: радіус у площині XZ і скільки займає нижче й вище за pos.y. */
+export const BODY = { r: 0.6, below: 0.45, above: 0.3 };
+/** Над камінням водолаз тримається нижче, ніж над піском: центр — на стільки над верхом каменя. */
+const ROCK_CLEAR = BODY.below + 0.35;
 
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpN = new THREE.Vector3();
@@ -191,9 +197,15 @@ export class Diver {
     this.pos.z = clamp(this.pos.z + this.vel.z * dt, WORLD.minZ, WORLD.maxZ);
 
     const floor = heightAt(this.pos.x, this.pos.z);
-    const ty = Math.max(Math.min(floor + WORLD.hover, WORLD.surfaceY), floor + 0.5);
+    let ty = Math.max(Math.min(floor + WORLD.hover, WORLD.surfaceY), floor + 0.5);
+    // Каміння перепливає згори (вбік не пускає main.ts). Дивимось і трохи вперед — підніматись починаємо заздалегідь.
+    const ax = this.pos.x + this.vel.x * 0.25;
+    const az = this.pos.z + this.vel.z * 0.25;
+    const rock = Math.max(rockTop(this.pos.x, this.pos.z, BODY.r), rockTop(ax, az, BODY.r)) + ROCK_CLEAR;
+    const climb = rock > ty;
+    if (climb) ty = Math.max(ty, Math.min(rock, WORLD.surfaceY));
     const y0 = this.pos.y;
-    this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * 4));
+    this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * (climb ? 7 : 4)));
 
     const sp = Math.hypot(this.vel.x, this.vel.z);
     let turn = 0;

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { WORLD, ANCHORS, REGION, REGIONS, clamp, type RegionId } from './config';
+import { WORLD, ANCHORS, REGION, REGIONS, TRASH_STATS, clamp, type RegionId } from './config';
 import { glows, model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
 import { inWreck, pilings, wreckLocal } from './wreck';
 import { CulledMesh } from './cull';
+import { addRock, footprint } from './rocks';
 
 // ---------- випадковість і шум ----------
 
@@ -344,23 +345,36 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const terrainMat = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { caustics: true });
   scene.add(new THREE.Mesh(plane, terrainMat));
 
-  // Каміння — два варіанти з Blender
+  // Каміння — два варіанти з Blender. Кожен камінь — тверде тіло (rocks.ts).
+  // Не лягає на сітки з тваринами (сітка 4.6 м завширшки, китова — у 3.2 раза більша, див. nets.ts) і важке сміття.
+  const keep = [
+    ...REGION.nets.map((n) => ({ x: n.x, z: n.z, r: n.animal === 'whale' ? 8 : 3 })),
+    ...(REGION.salvage ?? []).map((s) => ({ x: s.x, z: s.z, r: (TRASH_STATS[s.model].radius ?? 1) + 0.5 })),
+  ];
   const rockMat = modelMaterial();
   const d = new THREE.Object3D();
   for (const name of ['rock_a', 'rock_b']) {
     const count = REGION.rocks ?? 45;
-    const rocks = new CulledMesh(model(name), rockMat, count);
+    const geo = model(name);
+    const r0 = footprint(geo);
+    const rocks = new CulledMesh(geo, rockMat, count);
     for (let i = 0; i < count; i++) {
       const x = (rand() * 2 - 1) * (WORLD.halfWidth - 2);
       let z = WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ);
-      for (const a of ANCHORS) if (Math.hypot(x, z - a.z) < WORLD.baseRadius + 3) z += 10; // не загороджувати якорі
-      for (let k = 0; k < 6 && inWreck(x, z, 3); k++) z += 8; // і корабель
       const s = 0.4 + rand() * rand() * 2.4;
-      d.position.set(x, heightAt(x, z) + s * 0.1, z);
       d.rotation.set((rand() - 0.5) * 0.4, rand() * 6.28, (rand() - 0.5) * 0.4);
       d.scale.set(s * (0.8 + rand() * 0.6), s * (0.6 + rand() * 0.5), s * (0.8 + rand() * 0.6));
+      const rad = r0 * Math.max(d.scale.x, d.scale.z);
+      for (let k = 0; k < 8; k++) {
+        if (ANCHORS.some((a) => Math.hypot(x, z - a.z) < WORLD.baseRadius + Math.max(3, rad + 1))) z += 10; // не загороджувати якорі
+        else if (inWreck(x, z, Math.max(3, rad + 0.5))) z += 8; // і корабель
+        else if (keep.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + rad)) z += 8;
+        else break;
+      }
+      d.position.set(x, heightAt(x, z) + s * 0.1, z);
       d.updateMatrix();
       rocks.setMatrixAt(i, d.matrix);
+      addRock(geo, d.matrix);
     }
     scene.add(rocks);
   }
