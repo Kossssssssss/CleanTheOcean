@@ -10,6 +10,9 @@ const CARD_GAP = 8;
 /** Проміжок між появою повідомлень, с. */
 const TOAST_GAP = 0.35;
 
+/** Спільна політика конфіденційності Kosmo Games (вимога CrazyGames — посилання в самій грі); англійською, як і сама політика. */
+const PRIVACY_URL = 'https://kosmogames.pages.dev/privacy';
+
 export type ShopTab = 'gear' | 'helpers' | 'boat' | 'map';
 
 export interface Card {
@@ -108,15 +111,13 @@ export class Hud {
         <div class="modal dialog-modal"><div class="panel dialog-panel"></div></div>
         <div class="flash"></div>
         <div class="fade"></div>
-        <div class="fps"></div>
-        <div class="debug"></div>
       </div>`,
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
     for (const k of [
       'o2', 'o2-fill', 'o2-head', 'o2h-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
       'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'set-modal', 'set-panel', 'dialog-modal', 'dialog-panel',
-      'flash', 'fade', 'fps', 'debug',
+      'flash', 'fade',
     ]) {
       this.el[k] = hud.querySelector<HTMLElement>(`.${k}`)!;
     }
@@ -373,7 +374,8 @@ export class Hud {
       `<div class="head"><h2>${esc(H.title)}</h2><button class="icon" data-act="close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
        <div class="sliders">${slider('music', H.music, 0, 100)}${slider('sfx', H.sfx, 0, 100)}${slider('sens', H.sens, SENS_MIN, SENS_MAX)}</div>
        <h3>${esc(H.controls)}</h3>${controls.join('')}
-       <h3>${esc(H.rules)}</h3>${rules.join('')}`,
+       <h3>${esc(H.rules)}</h3>${rules.join('')}
+       <a class="privacy" href="${PRIVACY_URL}" target="_blank" rel="noopener">Privacy</a>`,
     );
   }
 
@@ -394,15 +396,6 @@ export class Hud {
     f.classList.remove('on');
     void f.offsetWidth;
     f.classList.add('on');
-  }
-
-  setFps(s: string): void {
-    this.text(this.el.fps, s);
-  }
-
-  /** Debug-оверлей (dev або ?debug): кілька рядків моноширинного тексту. */
-  setDebug(s: string): void {
-    this.text(this.el.debug, s);
   }
 
   setFade(a: number): void {

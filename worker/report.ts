@@ -20,20 +20,24 @@ const SEAS: Array<[string, string]> = [
 ];
 const SEA = new Map(SEAS);
 
-/** Кроки воронки нових гравців: назва → умова на будь-яку подію гравця. */
+/**
+ * Кроки воронки: подія, що буває в гравця один раз (за збереженням гри) — «уперше». Id гравця немає (як у Sky Post),
+ * тож рахуємо події: хто кинув до кроку й повернувся в іншій сесії, на ранніх кроках рахується знову.
+ */
+const J = (k: string) => `json_extract(data, '$.${k}')`;
 const FUNNEL: Array<[string, string]> = [
-  ['Відкрили гру', `ev = 'start'`],
-  ['Побачили перший кадр', `ev = 'ready'`],
-  ['Пройшли «плисти»', `ev = 'tut' AND json_extract(data, '$.step') = 'move'`],
-  ['Перше пірнання', `ev = 'dive'`],
-  ['Перша здача сміття', `ev = 'deliver'`],
-  ['Перша покупка', `ev = 'buy'`],
-  ['Зона очищена на 25%', `ev = 'milestone'`],
-  ['Кораловий риф', `region = 'reef'`],
-  ['Ламінарієвий ліс', `region = 'kelp'`],
-  ['Гавань', `region = 'harbor'`],
-  ['Западина', `region = 'trench'`],
-  ['Кит врятований', `ev = 'rescue' AND json_extract(data, '$.animal') = 'whale'`],
+  ['Відкрили гру вперше', `ev = 'start' AND ${J('new')} = 1`],
+  ['Побачили перший кадр', `ev = 'ready' AND ${J('new')} = 1`],
+  ['Пройшли «плисти»', `ev = 'tut' AND ${J('step')} = 'move'`],
+  ['Перше пірнання', `ev = 'dive' AND ${J('first')} = 1`],
+  ['Перша здача сміття', `ev = 'deliver' AND ${J('total')} = ${J('n')}`],
+  ['Перша покупка', `ev = 'buy' AND ${J('first')} = 1`],
+  ['Зона очищена на 25%', `ev = 'milestone' AND region = 'bay' AND ${J('zone')} = 0 AND ${J('pct')} = 25`],
+  ['Кораловий риф', `ev = 'travel' AND ${J('to')} = 'reef' AND ${J('first')} = 1`],
+  ['Ламінарієвий ліс', `ev = 'travel' AND ${J('to')} = 'kelp' AND ${J('first')} = 1`],
+  ['Гавань', `ev = 'travel' AND ${J('to')} = 'harbor' AND ${J('first')} = 1`],
+  ['Западина', `ev = 'travel' AND ${J('to')} = 'trench' AND ${J('first')} = 1`],
+  ['Кит врятований', `ev = 'rescue' AND ${J('animal')} = 'whale'`],
 ];
 
 /** Кроки туторіалу в порядку гри (src/tutorial.ts). */
@@ -195,7 +199,6 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
   /** Фільтр періоду й збірки; `p` — префікс таблиці в JOIN. Параметри: ?1 — з якого часу, ?2 — збірка. */
   const W = (p = '') => `${p}ts > ?1` + (ver ? ` AND ${p}ver = ?2` : '');
   const args = ver ? [since, ver] : [since];
-  const NEW = `SELECT DISTINCT uid FROM events WHERE ${W()} AND ev = 'start' AND json_extract(data, '$.new') = 1`;
   const q = (sql: string, a: unknown[] = args) =>
     env.DB.prepare(sql.replace(/\s+/g, ' '))
       .bind(...a)
@@ -205,55 +208,49 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
   let body: string;
   try {
     const [sum, dur, med, gt, daily, fun, tut, exits, seas, buys, ads, load, probs, countries, all, versions] = await Promise.all([
-      q(`SELECT COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions,
-           SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh FROM events WHERE ${W()}`),
+      q(`SELECT SUM(ev = 'start') AS sessions, SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh
+           FROM events WHERE ${W()}`),
+      // Тривалість сесії — з exit (секунди від відкриття сторінки до моменту, коли вкладку сховали чи закрили)
       q(`SELECT CASE WHEN d < 60 THEN 0 WHEN d < 300 THEN 1 WHEN d < 900 THEN 2 WHEN d < 1800 THEN 3 WHEN d < 3600 THEN 4 ELSE 5 END AS b,
-           COUNT(*) AS n FROM (SELECT (MAX(ts) - MIN(ts)) / 1000.0 AS d FROM events WHERE ${W()} GROUP BY sid) GROUP BY b`),
-      q(`WITH s AS (SELECT (MAX(ts) - MIN(ts)) / 1000.0 AS d FROM events WHERE ${W()} GROUP BY sid)
+           COUNT(*) AS n FROM (SELECT json_extract(data, '$.sec') AS d FROM events WHERE ${W()} AND ev = 'exit') GROUP BY b`),
+      q(`WITH s AS (SELECT json_extract(data, '$.sec') AS d FROM events WHERE ${W()} AND ev = 'exit')
          SELECT d FROM s ORDER BY d LIMIT 1 OFFSET (SELECT COUNT(*) / 2 FROM s)`),
-      q(`SELECT AVG(g) AS avg, COUNT(*) AS n FROM (SELECT MAX(gt) AS g FROM events WHERE ${W()} GROUP BY uid)`),
-      q(`SELECT date(ts / 1000, 'unixepoch') AS d, COUNT(DISTINCT sid) AS sessions, COUNT(DISTINCT uid) AS players,
+      q(`SELECT AVG(gt) AS avg, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'exit' AND gt IS NOT NULL`),
+      q(`SELECT date(ts / 1000, 'unixepoch') AS d, SUM(ev = 'start') AS sessions,
            SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh, SUM(ev = 'deliver') AS delivers,
            SUM(ev = 'buy') AS buys FROM events WHERE ${W()} GROUP BY d ORDER BY d`),
-      q(`SELECT ${FUNNEL.map((_, i) => `SUM(s${i}) AS s${i}`).join(', ')} FROM (
-           SELECT uid, ${FUNNEL.map(([, c], i) => `MAX(${c}) AS s${i}`).join(', ')}
-           FROM events WHERE uid IN (${NEW}) GROUP BY uid)`),
-      q(`SELECT json_extract(data, '$.step') AS step, COUNT(DISTINCT uid) AS n FROM events
-           WHERE ${W()} AND ev = 'tut' AND uid IN (${NEW}) GROUP BY step`),
-      q(`SELECT ev, region, COUNT(*) AS n FROM (
-           SELECT ev, region, ROW_NUMBER() OVER (PARTITION BY sid ORDER BY ts DESC, id DESC) AS rn FROM events WHERE ${W()})
-         WHERE rn = 1 GROUP BY ev, region ORDER BY n DESC LIMIT 15`),
-      q(`SELECT region, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions, SUM(ev = 'deliver') AS delivers,
+      q(`SELECT ${FUNNEL.map(([, c], i) => `SUM(${c}) AS s${i}`).join(', ')} FROM events WHERE ${W()}`),
+      q(`SELECT json_extract(data, '$.step') AS step, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'tut' GROUP BY step`),
+      q(`SELECT json_extract(data, '$.last') AS last, region, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'exit'
+         GROUP BY last, region ORDER BY n DESC LIMIT 15`),
+      q(`SELECT region, SUM(ev IN ('start', 'travel_ready')) AS visits, SUM(ev = 'deliver') AS delivers,
            SUM(ev = 'buy') AS buys, SUM(ev = 'faint') AS faints, SUM(ev = 'win') AS wins
          FROM events WHERE ${W()} AND region IS NOT NULL GROUP BY region`),
       q(`SELECT json_extract(data, '$.item') AS item, COUNT(*) AS n, SUM(json_extract(data, '$.ad')) AS ad,
            AVG(json_extract(data, '$.cost')) AS cost, AVG(gt) AS gt FROM events WHERE ${W()} AND ev = 'buy' GROUP BY item ORDER BY n DESC`),
       q(`SELECT json_extract(data, '$.type') AS type, json_extract(data, '$.place') AS place, COUNT(*) AS n,
            SUM(json_extract(data, '$.ok')) AS ok FROM events WHERE ${W()} AND ev = 'ad' GROUP BY type, place ORDER BY n DESC`),
-      q(`SELECT CASE WHEN json_extract(s.data, '$.touch') = 1 THEN 'телефон' ELSE 'ПК' END AS dev,
+      q(`SELECT CASE WHEN json_extract(data, '$.touch') = 1 THEN 'телефон' ELSE 'ПК' END AS dev,
            CASE WHEN ms < 3000 THEN 0 WHEN ms < 6000 THEN 1 WHEN ms < 10000 THEN 2 WHEN ms < 20000 THEN 3 ELSE 4 END AS b,
            COUNT(*) AS n, AVG(ms) AS avg
-         FROM (SELECT sid, json_extract(data, '$.ms') AS ms FROM events WHERE ${W()} AND ev = 'ready') r
-         LEFT JOIN events s ON s.sid = r.sid AND s.ev = 'start' GROUP BY dev, b`),
-      q(`SELECT ev, COUNT(*) AS n, COUNT(DISTINCT uid) AS players FROM events
-           WHERE ${W()} AND ev IN ('boot_fail', 'gl_lost', 'faint', 'reset') GROUP BY ev`),
-      q(`SELECT country, COUNT(DISTINCT uid) AS players FROM events WHERE ${W()} GROUP BY country ORDER BY players DESC LIMIT 15`),
+         FROM (SELECT data, json_extract(data, '$.ms') AS ms FROM events WHERE ${W()} AND ev = 'ready') GROUP BY dev, b`),
+      q(`SELECT ev, COUNT(*) AS n FROM events WHERE ${W()} AND ev IN ('boot_fail', 'gl_lost', 'faint', 'reset') GROUP BY ev`),
+      q(`SELECT country, COUNT(*) AS sessions FROM events WHERE ${W()} AND ev = 'start' GROUP BY country ORDER BY sessions DESC LIMIT 15`),
       q(`SELECT ev, COUNT(*) AS n FROM events WHERE ${W()} GROUP BY ev ORDER BY n DESC`),
-      q(`SELECT ver, COUNT(DISTINCT sid) AS n, MAX(ts) AS last FROM events WHERE ts > ?1 AND ev = 'start'
+      q(`SELECT ver, COUNT(*) AS n, MAX(ts) AS last FROM events WHERE ts > ?1 AND ev = 'start'
            GROUP BY ver ORDER BY last DESC LIMIT 8`, [Date.now() - 90 * 86_400_000]),
     ]);
 
     // --- плитки ---
     const S = sum[0] ?? {};
-    const players = n(S.players);
+    const sessions = n(S.sessions);
     const fresh = n(S.fresh);
     const loadAll = load.reduce((a, r) => a + n(r.n), 0);
     const loadAvg = loadAll ? load.reduce((a, r) => a + n(r.avg) * n(r.n), 0) / loadAll : 0;
     const head = tiles([
-      ['Гравців', int(players), `нових: ${int(fresh)}`],
-      ['Сесій', int(n(S.sessions))],
+      ['Сесій', int(sessions), `нових гравців: ${int(fresh)}`],
       ['Медіана сесії', med[0] ? mins(n(med[0].d)) : '—'],
-      ['Час гри на гравця', gt[0]?.n ? mins(n(gt[0].avg)) : '—', 'у середньому, за весь час'],
+      ['Час гри при виході', gt[0]?.n ? mins(n(gt[0].avg)) : '—', 'загальний, у середньому'],
       ['Завантаження', loadAll ? `${(loadAvg / 1000).toFixed(1)} с` : '—', 'до першого кадру'],
     ]);
 
@@ -263,8 +260,8 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
       dayColumns(daily) +
       details(
         table(
-          ['День', 'Гравців', 'Сесій', 'Нових', 'Здач сміття', 'Покупок'],
-          daily.map((r) => [String(r.d), int(n(r.players)), int(n(r.sessions)), int(n(r.fresh)), int(n(r.delivers)), int(n(r.buys))]),
+          ['День', 'Сесій', 'Нових гравців', 'Здач сміття', 'Покупок'],
+          daily.map((r) => [String(r.d), int(n(r.sessions)), int(n(r.fresh)), int(n(r.delivers)), int(n(r.buys))]),
         ),
       ) +
       '</section>';
@@ -278,16 +275,16 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
       note: i ? `${pct(s.value, start)} · від попер. ${pct(s.value, steps[i - 1].value)}` : '',
     }));
     const funnelHtml =
-      '<section><h2>Воронка нових гравців</h2><p class="note">Гравці, що вперше відкрили гру за період, і чи дійшли вони до кожного кроку (будь-коли після).</p>' +
+      '<section><h2>Воронка нових гравців</h2><p class="note">Скільки разів за період гравці вперше дійшли до кожного кроку (за збереженням гри). Id гравця немає: хто кинув до кроку й повернувся, на ранніх кроках рахується знову.</p>' +
       hbars(funBars) +
-      details(table(['Крок', 'Гравців', 'Від старту', 'Від попереднього'], steps.map((s, i) => [s.label, int(s.value), pct(s.value, start), i ? pct(s.value, steps[i - 1].value) : '—']))) +
+      details(table(['Крок', 'Разів', 'Від старту', 'Від попереднього'], steps.map((s, i) => [s.label, int(s.value), pct(s.value, start), i ? pct(s.value, steps[i - 1].value) : '—']))) +
       '</section>';
 
     // --- туторіал ---
     const tutMap = new Map(tut.map((r) => [String(r.step), n(r.n)]));
     const tutOrder = [...TUT.filter((k) => tutMap.has(k)), ...[...tutMap.keys()].filter((k) => !TUT.includes(k))];
     const tutHtml =
-      '<section><h2>Туторіал</h2><p class="note">Скільки нових гравців пройшли кожну підказку (у порядку гри). Різкий спад — місце, де гравці застрягають або кидають.</p>' +
+      '<section><h2>Туторіал</h2><p class="note">Скільки разів пройдено кожну підказку (у порядку гри; кожна — раз на гравця). Різкий спад — місце, де гравці застрягають або кидають.</p>' +
       hbars(tutOrder.map((k) => ({ label: k, value: tutMap.get(k)!, note: pct(tutMap.get(k)!, start) })), start || undefined) +
       '</section>';
 
@@ -296,27 +293,27 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
     const durMap = new Map(dur.map((r) => [n(r.b), n(r.n)]));
     const durTotal = [...durMap.values()].reduce((a, b) => a + b, 0);
     const durHtml =
-      '<section><h2>Тривалість сесії</h2><p class="note">Від першої до останньої події сесії.</p>' +
+      '<section><h2>Тривалість сесії</h2><p class="note">Від відкриття гри до моменту, коли вкладку сховали чи закрили (подія exit; якщо гравець повертався, сесія рахується кілька разів).</p>' +
       hbars(durLabels.map((label, i) => ({ label, value: durMap.get(i) ?? 0, note: pct(durMap.get(i) ?? 0, durTotal) }))) +
       '</section>';
 
     // --- де закінчують ---
     const exitTotal = exits.reduce((a, r) => a + n(r.n), 0);
     const exitHtml =
-      '<section><h2>Остання подія сесії</h2><p class="note">Що гравець зробив останнім перед тим, як закрити гру. «start» чи «ready» — пішов, не почавши грати.</p>' +
-      hbars(exits.map((r) => ({ label: `${r.ev} · ${SEA.get(String(r.region)) ?? r.region ?? '—'}`, value: n(r.n), note: pct(n(r.n), exitTotal) }))) +
+      '<section><h2>Остання подія сесії</h2><p class="note">Що гравець зробив останнім перед тим, як сховати чи закрити гру. «start» чи «ready» — пішов, не почавши грати.</p>' +
+      hbars(exits.map((r) => ({ label: `${r.last ?? '—'} · ${SEA.get(String(r.region)) ?? r.region ?? '—'}`, value: n(r.n), note: pct(n(r.n), exitTotal) }))) +
       '</section>';
 
     // --- моря ---
     const seaMap = new Map(seas.map((r) => [String(r.region), r]));
     const seaRows = SEAS.filter(([id]) => seaMap.has(id)).map(([id, name]) => ({ name, r: seaMap.get(id)! }));
     const seasHtml =
-      '<section><h2>Моря</h2><p class="note">Скільки гравців грали в кожному морі за період.</p>' +
-      hbars(seaRows.map(({ name, r }) => ({ label: name, value: n(r.players), note: pct(n(r.players), players) }))) +
+      '<section><h2>Моря</h2><p class="note">Скільки разів гру відкривали в кожному морі або припливали в нього за період.</p>' +
+      hbars(seaRows.map(({ name, r }) => ({ label: name, value: n(r.visits) }))) +
       details(
         table(
-          ['Море', 'Гравців', 'Сесій', 'Здач', 'Покупок', 'Непритомностей', 'Очищено повністю'],
-          seaRows.map(({ name, r }) => [name, int(n(r.players)), int(n(r.sessions)), int(n(r.delivers)), int(n(r.buys)), int(n(r.faints)), int(n(r.wins))]),
+          ['Море', 'Відвідувань', 'Здач', 'Покупок', 'Непритомностей', 'Очищено повністю'],
+          seaRows.map(({ name, r }) => [name, int(n(r.visits)), int(n(r.delivers)), int(n(r.buys)), int(n(r.faints)), int(n(r.wins))]),
         ),
       ) +
       '</section>';
@@ -358,9 +355,9 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
     const probNames: Record<string, string> = { boot_fail: 'Гра не завантажилась', gl_lost: 'Втрачено WebGL', faint: 'Непритомність', reset: 'Почали заново' };
     const miscHtml =
       '<section><h2>Проблеми й скидання</h2><p class="note">Помилки коду — у Sentry.</p>' +
-      table(['Подія', 'Разів', 'Гравців'], probs.map((r) => [probNames[String(r.ev)] ?? String(r.ev), int(n(r.n)), int(n(r.players))])) +
-      '</section><section><h2>Країни</h2>' +
-      hbars(countries.map((r) => ({ label: String(r.country ?? '—'), value: n(r.players), note: pct(n(r.players), players) }))) +
+      table(['Подія', 'Разів'], probs.map((r) => [probNames[String(r.ev)] ?? String(r.ev), int(n(r.n))])) +
+      '</section><section><h2>Країни</h2><p class="note">Сесій за країною (визначає Cloudflare; IP не зберігаємо).</p>' +
+      hbars(countries.map((r) => ({ label: String(r.country ?? '—'), value: n(r.sessions), note: pct(n(r.sessions), sessions) }))) +
       '</section><section><h2>Усі події</h2>' +
       table(['Подія', 'Разів'], all.map((r) => [String(r.ev), int(n(r.n))])) +
       '</section>';

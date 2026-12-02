@@ -16,8 +16,11 @@ if (!OFF) {
   });
 }
 
-/** `tags` — читаються на кожній помилці (море тощо). */
-export function initSentry(o: { uid: string; sid: string; env: string; tags: () => Record<string, string> }): void {
+/** Query й hash в адресах портал може використати під свої параметри: у звіт іде лише шлях. */
+const stripQuery = (url: string): string => url.replace(/[?#].*$/s, '');
+
+/** `tags` — читаються на кожній помилці (море тощо). Жодних даних гравця: ні id, ні сесії — як і в аналітиці. */
+export function initSentry(o: { env: string; tags: () => Record<string, string> }): void {
   if (OFF || !DSN) return;
   const dsn = DSN;
   void import('./sentry-client')
@@ -28,11 +31,22 @@ export function initSentry(o: { uid: string; sid: string; env: string; tags: () 
         env: o.env,
         beforeSend(ev) {
           ev.tags = { ...ev.tags, ...o.tags() };
+          const r = ev.request;
+          if (r) {
+            if (r.url) r.url = stripQuery(r.url);
+            delete r.query_string;
+            if (r.headers?.Referer) r.headers.Referer = stripQuery(r.headers.Referer);
+          }
           return ev;
         },
+        beforeBreadcrumb(b) {
+          for (const k of ['url', 'from', 'to'] as const) {
+            const v = b.data?.[k];
+            if (typeof v === 'string') b.data![k] = stripQuery(v);
+          }
+          return b;
+        },
       });
-      c.scope.setUser({ id: o.uid });
-      c.scope.setTag('session', o.sid);
       capture = c.capture;
       for (const e of early.splice(0)) c.capture(e);
     })

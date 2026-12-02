@@ -63,8 +63,6 @@ import { tutorialSteps } from './tutorial';
 import { telemetry } from './telemetry';
 import { initSentry, reportError } from './sentry';
 
-/** Debug-оверлей з таймером по зонах: завжди в dev, у збірці — з параметром ?debug. */
-const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 /** Для тестів на телефоні: з ?debug усі моря на карті відкриті одразу. */
 const OPEN_ALL_SEAS = new URLSearchParams(location.search).has('debug');
 
@@ -75,8 +73,8 @@ void platform
   .init()
   .catch(() => undefined)
   .then(() => {
-    telemetry.init({ plat: platform.env, getItem: (k) => platform.getItem(k), setItem: (k, v) => platform.setItem(k, v) });
-    initSentry({ uid: telemetry.uid, sid: telemetry.sid, env: platform.env, tags: () => ({ region: telemetry.region() }) });
+    telemetry.init({ plat: platform.env, removeItem: (k) => platform.removeItem(k) });
+    initSentry({ env: platform.env, tags: () => ({ region: telemetry.region() }) });
     platform.loadingStart();
     // Мова: ?lang= (для тестів) → мова гравця на CrazyGames → мова браузера → англійська
     const code = pickLang(new URLSearchParams(location.search).get('lang'), platform.locale(), ...navigator.languages);
@@ -315,7 +313,7 @@ function start(): void {
   function travel(id: RegionId): void {
     if (id === REGION.id || !regionOpen(id) || modal) return audio.play('deny');
     deliverCargo();
-    telemetry.track('travel', { to: id });
+    telemetry.track('travel', { to: id, first: !S.regions[id] });
     S.region = id;
     regionSave(S, id);
     save();
@@ -442,10 +440,15 @@ function start(): void {
     }).map((c) => ({ ...c, icon: 'anchor' }));
   };
 
+  /** Чи купував гравець щось бодай раз (зі збереження — для «першої покупки» в аналітиці). */
+  const boughtAny = (): boolean =>
+    Object.values(S.regions).some((r) => r && (r.cleaners > 0 || Object.values(r.levels).some((v) => v > 0)));
+
   function buyUpgrade(id: UpgradeId, free = false): void {
     const def = UPGRADES.find((u) => u.id === id)!;
     const cost = free ? 0 : upgradeCost(def, RS.levels[id]);
     if (RS.levels[id] >= gearCap(def, gearTier()) || S.coins < cost) return audio.play('deny');
+    const first = !boughtAny();
     S.coins -= cost;
     RS.levels[id]++;
     stats = statsFor(RS.levels);
@@ -453,18 +456,19 @@ function start(): void {
     battery = stats.lamp;
     bags = RS.levels.lift;
     audio.play('buy');
-    telemetry.track('buy', { item: id, lvl: RS.levels[id], cost, ad: free });
+    telemetry.track('buy', { item: id, lvl: RS.levels[id], cost, ad: free, first });
     markDirty();
   }
 
   function buyCleaner(free = false): void {
     const cost = free ? 0 : cleanerCost(RS.cleaners);
     if (!foundAnywhere('cleaner') || RS.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
+    const first = !boughtAny();
     S.coins -= cost;
     RS.cleaners++;
     helpers.setCleaners(RS.cleaners, diver.pos);
     audio.play('buy');
-    telemetry.track('buy', { item: 'cleaner', lvl: RS.cleaners, cost, ad: free });
+    telemetry.track('buy', { item: 'cleaner', lvl: RS.cleaners, cost, ad: free, first });
     markDirty();
   }
 
@@ -1066,10 +1070,10 @@ function start(): void {
   // ---------- цикл ----------
   let T = 0;
   let atBase = true;
+  /** Чи вже пірнали за цю сесію (для «першого пірнання» в аналітиці). */
+  let dived = false;
   const headPt = new THREE.Vector3();
   let fadeIn = 0;
-  let fpsFrames = 0;
-  let fpsTime = 0;
 
   let breath = 2;
   let exhale = 0;
@@ -1136,7 +1140,11 @@ function start(): void {
     const depth = Math.max(0, Math.round(-diver.pos.y));
     const wasBase = atBase;
     atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;
-    if (wasBase && !atBase && !paused) telemetry.track('dive');
+    if (wasBase && !atBase && !paused) {
+      // Перше пірнання: ще жодної здачі сміття (зі збереження), раз за сесію
+      telemetry.track('dive', { first: !dived && S.delivered === 0 });
+      dived = true;
+    }
     if (towing && atBase) helpers.endTow();
     audio.setTow(helpers.towing && !paused);
     const live = !paused && faint <= 0;
@@ -1387,24 +1395,6 @@ function start(): void {
     if (dirty && sinceSave > 2) save();
   }
 
-  // ---------- debug-оверлей: час гри, час у кожній зоні, чистота, коли зону очищено ----------
-  const hms = (t: number) => {
-    const s = Math.floor(t);
-    const h = Math.floor(s / 3600);
-    const m = Math.floor(s / 60) % 60;
-    const ss = String(s % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-  };
-  function debugText(): string {
-    const zones = L.zones[REGION.id];
-    const w = Math.max(...zones.map((z) => z.length));
-    const rows = zones.map((z, i) => {
-      const done = RS.zoneDoneAt[i] ? `✓${hms(RS.zoneDoneAt[i])}` : RS.milestones[i] >= 4 ? '✓' : '';
-      return `${z.padEnd(w)} ${hms(RS.zoneTime[i]).padStart(7)} ${String(Math.round(bands[i] * 100)).padStart(3)}% ${done.padStart(8)}`;
-    });
-    return [`⏱ ${hms(S.time)} · ${L.regions[REGION.id]}`, ...rows].join('\n');
-  }
-
   // ---------- плавність: якщо кадри не встигають, знижуємо роздільність ----------
   // Середній FPS міряємо за ~1.5 с. Нижче 50 — зменшуємо pixelRatio на крок. Якщо легше не стало (впираємось
   // не в пікселі, а в процесор чи ліміт екрана), повертаємо як було й нижче не йдемо. Після 20 с плавної гри
@@ -1514,15 +1504,7 @@ function start(): void {
       platform.loadingStop();
       showLoading(false);
       if (travelled) telemetry.track('travel_ready', { ms: Math.round(performance.now() - travelAt) });
-      else telemetry.track('ready', { ms: Math.round(performance.now()), pr: renderer.getPixelRatio() });
-    }
-    fpsFrames++;
-    fpsTime += dt;
-    if (fpsTime >= 0.5) {
-      hud.setFps(`${Math.round(fpsFrames / fpsTime)} FPS · ${renderer.info.render.calls} dc · ×${renderer.getPixelRatio().toFixed(2)}`);
-      if (DEBUG) hud.setDebug(debugText());
-      fpsFrames = 0;
-      fpsTime = 0;
+      else telemetry.track('ready', { ms: Math.round(performance.now()), pr: renderer.getPixelRatio(), touch: isTouch, new: fresh });
     }
   });
 

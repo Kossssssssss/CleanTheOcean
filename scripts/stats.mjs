@@ -21,54 +21,58 @@ function q(sql) {
   return JSON.parse(out)[0].results;
 }
 
-/** Нові гравці за період — від них рахуємо воронку. */
-const NEW = `SELECT DISTINCT uid FROM events WHERE ev = 'start' AND json_extract(data, '$.new') = 1 AND ts > ${since}`;
-/** Кроки воронки: назва → умова на подію гравця. */
+/**
+ * Кроки воронки: подія, що буває в гравця один раз (за збереженням гри). Id гравця немає (як у Sky Post),
+ * тож рахуємо події; хто кинув до кроку й повернувся, на ранніх кроках рахується знову.
+ */
+const J = (k) => `json_extract(data, '$.${k}')`;
 const FUNNEL = [
-  ['1 старт', `ev = 'start'`],
-  ['2 перше пірнання', `ev = 'dive'`],
-  ['3 перша здача', `ev = 'deliver'`],
-  ['4 перша покупка', `ev = 'buy'`],
-  ['5 зона 25%', `ev = 'milestone'`],
-  ['6 Риф', `region = 'reef'`],
-  ['7 Ліс', `region = 'kelp'`],
-  ['8 Гавань', `region = 'harbor'`],
-  ['9 Западина', `region = 'trench'`],
-  ['10 кит врятований', `ev = 'rescue' AND json_extract(data, '$.animal') = 'whale'`],
+  ['1 перший старт', `ev = 'start' AND ${J('new')} = 1`],
+  ['2 перше пірнання', `ev = 'dive' AND ${J('first')} = 1`],
+  ['3 перша здача', `ev = 'deliver' AND ${J('total')} = ${J('n')}`],
+  ['4 перша покупка', `ev = 'buy' AND ${J('first')} = 1`],
+  ['5 зона 25%', `ev = 'milestone' AND region = 'bay' AND ${J('zone')} = 0 AND ${J('pct')} = 25`],
+  ['6 Риф', `ev = 'travel' AND ${J('to')} = 'reef' AND ${J('first')} = 1`],
+  ['7 Ліс', `ev = 'travel' AND ${J('to')} = 'kelp' AND ${J('first')} = 1`],
+  ['8 Гавань', `ev = 'travel' AND ${J('to')} = 'harbor' AND ${J('first')} = 1`],
+  ['9 Западина', `ev = 'travel' AND ${J('to')} = 'trench' AND ${J('first')} = 1`],
+  ['10 кит врятований', `ev = 'rescue' AND ${J('animal')} = 'whale'`],
 ];
 
 const reports = [
   [
-    'Гравці й сесії по днях',
-    `SELECT date(ts / 1000, 'unixepoch') AS day, COUNT(DISTINCT uid) AS players, COUNT(DISTINCT sid) AS sessions,
+    'Сесії по днях',
+    `SELECT date(ts / 1000, 'unixepoch') AS day, SUM(ev = 'start') AS sessions,
        SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS new_players
      FROM events WHERE ts > ${since} GROUP BY day ORDER BY day`,
   ],
   [
     'Воронка нових гравців',
-    `SELECT ${FUNNEL.map((_, i) => `SUM(s${i}) AS s${i}`).join(', ')} FROM (
-       SELECT uid, ${FUNNEL.map(([, c], i) => `MAX(${c}) AS s${i}`).join(', ')}
-       FROM events WHERE uid IN (${NEW}) GROUP BY uid)`,
-    // Один рядок із сумами → таблиця «крок — гравців»
-    ([r]) => FUNNEL.map(([step], i) => ({ step, players: r?.[`s${i}`] ?? 0 })),
+    `SELECT ${FUNNEL.map(([, c], i) => `SUM(${c}) AS s${i}`).join(', ')} FROM events WHERE ts > ${since}`,
+    // Один рядок із сумами → таблиця «крок — разів»
+    ([r]) => FUNNEL.map(([step], i) => ({ step, times: r?.[`s${i}`] ?? 0 })),
   ],
   [
-    'Тривалість сесії',
+    'Тривалість сесії (до exit: вкладку сховали чи закрили)',
     `SELECT CASE WHEN d < 60 THEN '1) < 1 хв' WHEN d < 300 THEN '2) 1–5 хв' WHEN d < 900 THEN '3) 5–15 хв'
               WHEN d < 1800 THEN '4) 15–30 хв' ELSE '5) 30+ хв' END AS length, COUNT(*) AS sessions
-     FROM (SELECT (MAX(ts) - MIN(ts)) / 1000 AS d FROM events WHERE ts > ${since} GROUP BY sid)
+     FROM (SELECT json_extract(data, '$.sec') AS d FROM events WHERE ev = 'exit' AND ts > ${since})
      GROUP BY length ORDER BY length`,
   ],
   [
-    'Загальний час гри (S.time) на гравця',
-    `SELECT COUNT(*) AS players, ROUND(AVG(gt) / 60.0, 1) AS avg_min, MAX(gt) / 60 AS max_min
-     FROM (SELECT uid, MAX(gt) AS gt FROM events WHERE ts > ${since} GROUP BY uid)`,
+    'Загальний час гри (S.time) при виході',
+    `SELECT COUNT(*) AS exits, ROUND(AVG(gt) / 60.0, 1) AS avg_min, MAX(gt) / 60 AS max_min
+     FROM events WHERE ev = 'exit' AND gt IS NOT NULL AND ts > ${since}`,
   ],
   [
-    'Де кидають туторіал (останній пройдений крок)',
-    `SELECT step, COUNT(*) AS players FROM (
-       SELECT uid, json_extract(data, '$.step') AS step, ROW_NUMBER() OVER (PARTITION BY uid ORDER BY ts DESC) AS n
-       FROM events WHERE ev = 'tut' AND uid IN (${NEW})) WHERE n = 1 GROUP BY step ORDER BY players DESC`,
+    'Туторіал (скільки разів пройдено кожен крок; кожен — раз на гравця)',
+    `SELECT json_extract(data, '$.step') AS step, COUNT(*) AS times
+     FROM events WHERE ev = 'tut' AND ts > ${since} GROUP BY step ORDER BY times DESC`,
+  ],
+  [
+    'Остання подія перед виходом',
+    `SELECT json_extract(data, '$.last') AS last, region, COUNT(*) AS n
+     FROM events WHERE ev = 'exit' AND ts > ${since} GROUP BY last, region ORDER BY n DESC LIMIT 15`,
   ],
   [
     'Покупки',
@@ -84,7 +88,7 @@ const reports = [
   ],
   [
     'Непритомність по морях',
-    `SELECT region, COUNT(*) AS faints, COUNT(DISTINCT uid) AS players
+    `SELECT region, COUNT(*) AS faints
      FROM events WHERE ev = 'faint' AND ts > ${since} GROUP BY region`,
   ],
   [
@@ -95,13 +99,13 @@ const reports = [
   ],
   [
     'Проблеми',
-    `SELECT ev, COUNT(*) AS n, COUNT(DISTINCT uid) AS players FROM events
+    `SELECT ev, COUNT(*) AS n FROM events
      WHERE ev IN ('boot_fail', 'gl_lost') AND ts > ${since} GROUP BY ev`,
   ],
   [
-    'Країни',
-    `SELECT country, COUNT(DISTINCT uid) AS players FROM events WHERE ts > ${since}
-     GROUP BY country ORDER BY players DESC LIMIT 10`,
+    'Країни (сесій)',
+    `SELECT country, COUNT(*) AS sessions FROM events WHERE ev = 'start' AND ts > ${since}
+     GROUP BY country ORDER BY sessions DESC LIMIT 10`,
   ],
 ];
 

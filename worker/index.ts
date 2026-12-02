@@ -17,7 +17,6 @@ interface Env {
 const MAX_BODY = 32_000;
 const MAX_EVENTS = 100;
 const EV = /^[a-z][a-z0-9_]{0,31}$/;
-const ID = /^[A-Za-z0-9-]{8,40}$/;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -28,18 +27,18 @@ const CORS = {
 
 const short = (v: unknown, n: number): string | null => (typeof v === 'string' && v ? v.slice(0, n) : null);
 
-/** Тіло: { u: uid, s: sid, v: збірка, p: платформа, e: [[подія, мс тому, море, час гри, дані?], …] } */
+/** Тіло: { v: збірка, p: платформа, e: [[подія, мс тому, море, час гри, дані?], …] }. Жодних id гравця чи сесії. */
 async function ingest(req: Request, env: Env): Promise<Response> {
   const text = await req.text();
   if (text.length > MAX_BODY) return new Response(null, { status: 413, headers: CORS });
-  let body: { u?: unknown; s?: unknown; v?: unknown; p?: unknown; e?: unknown };
+  let body: { v?: unknown; p?: unknown; e?: unknown };
   try {
     body = JSON.parse(text);
   } catch {
     return new Response(null, { status: 400, headers: CORS });
   }
-  const { u, s, e } = body;
-  if (typeof u !== 'string' || !ID.test(u) || typeof s !== 'string' || !ID.test(s) || !Array.isArray(e)) {
+  const { e } = body;
+  if (!Array.isArray(e)) {
     return new Response(null, { status: 400, headers: CORS });
   }
   const ver = short(body.v, 40);
@@ -47,7 +46,7 @@ async function ingest(req: Request, env: Env): Promise<Response> {
   const country = short((req as Request & { cf?: { country?: string } }).cf?.country, 4);
   const now = Date.now();
   const sql = env.DB.prepare(
-    'INSERT INTO events (ts, uid, sid, ev, region, gt, data, ver, plat, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO events (ts, ev, region, gt, data, ver, plat, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const rows: D1Stmt[] = [];
   for (const it of e.slice(0, MAX_EVENTS)) {
@@ -55,7 +54,7 @@ async function ingest(req: Request, env: Env): Promise<Response> {
     const ago = Math.min(Math.max(Number(it[1]) || 0, 0), 86_400_000);
     const gt = Number.isFinite(it[3]) ? Math.round(it[3]) : null;
     const data = it[4] && typeof it[4] === 'object' ? JSON.stringify(it[4]).slice(0, 1000) : null;
-    rows.push(sql.bind(now - ago, u, s, it[0], short(it[2], 20), gt, data, ver, plat, country));
+    rows.push(sql.bind(now - ago, it[0], short(it[2], 20), gt, data, ver, plat, country));
   }
   if (rows.length) await env.DB.batch(rows);
   return new Response(null, { status: 204, headers: CORS });

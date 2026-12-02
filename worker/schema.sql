@@ -2,8 +2,6 @@
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY,
   ts INTEGER NOT NULL,   -- час події, мс UTC
-  uid TEXT NOT NULL,     -- анонімний id гравця (випадковий, без персональних даних)
-  sid TEXT NOT NULL,     -- id сесії (одне відкриття гри)
   ev TEXT NOT NULL,      -- назва події: start, deliver, buy, travel…
   region TEXT,           -- море, у якому сталась подія
   gt INTEGER,            -- загальний час гри гравця, с (S.time)

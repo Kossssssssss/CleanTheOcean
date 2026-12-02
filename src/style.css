@@ -183,24 +183,6 @@ canvas {
   font-size: 14px;
   font-weight: 600;
 }
-.fps {
-  position: absolute;
-  right: 8px;
-  bottom: 4px;
-  font-size: 11px;
-  opacity: 0.6;
-}
-.debug {
-  position: absolute;
-  top: 76px;
-  right: 12px;
-  font: 11px/1.4 ui-monospace, Consolas, monospace;
-  white-space: pre;
-  text-align: right;
-  text-shadow: 0 1px 2px #000;
-  opacity: 0.8;
-  pointer-events: none;
-}
 .fade {
   position: absolute;
   inset: 0;
@@ -937,6 +919,16 @@ button.icon {
 .sliders {
   display: grid;
   gap: 8px;
+}
+.set-panel .privacy {
+  display: block;
+  width: max-content;
+  margin: 18px auto 2px;
+  font-size: 12px;
+  color: var(--txt-dim);
+}
+.set-panel .privacy:hover {
+  color: #7ff0ff;
 }
 .srow {
   display: grid;
