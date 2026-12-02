@@ -74,6 +74,7 @@ void platform
   .catch(() => undefined)
   .then(() => {
     telemetry.init({ plat: platform.env, removeItem: (k) => platform.removeItem(k) });
+    platform.onPortalMute((m) => audio.setPortalMuted(m));
     initSentry({ env: platform.env, tags: () => ({ region: telemetry.region() }) });
     platform.loadingStart();
     // Мова: ?lang= (для тестів) → мова гравця на CrazyGames → мова браузера → англійська

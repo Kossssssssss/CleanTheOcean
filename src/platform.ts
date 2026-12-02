@@ -10,6 +10,9 @@ interface CrazySDK {
     loadingStart(): void;
     loadingStop(): void;
     happytime(): void;
+    /** Налаштування порталу: muteAudio — гравець вимкнув звук на самому CrazyGames. */
+    settings?: { muteAudio?: boolean };
+    addSettingsChangeListener?(fn: (s: { muteAudio?: boolean }) => void): void;
   };
   ad: {
     requestAd(
@@ -48,6 +51,19 @@ let playing = false;
 let loading = false;
 let sentPlaying = false;
 let adPause: (paused: boolean) => void = () => {};
+let muteCb: ((muted: boolean) => void) | null = null;
+
+/** Передати поточне «звук вимкнено на порталі» й стежити за змінами. */
+function watchMute(s: CrazySDK): void {
+  if (!muteCb) return;
+  const cb = muteCb;
+  try {
+    cb(!!s.game.settings?.muteAudio);
+    s.game.addSettingsChangeListener?.((v) => cb(!!v.muteAudio));
+  } catch {
+    // Старий SDK без налаштувань — керує лише перемикач у грі
+  }
+}
 let lastMidgame = performance.now();
 
 function requestAd(type: 'midgame' | 'rewarded', place: string): Promise<boolean> {
@@ -126,6 +142,7 @@ export const platform = {
     if (ok) {
       sdk = s;
       useData = true;
+      watchMute(s);
       return;
     }
     // Не встиг: граємо без SDK, але реклама й події gameplay запрацюють, щойно він підніметься.
@@ -133,6 +150,7 @@ export const platform = {
     void ready.then((late) => {
       if (!late || sdk) return;
       sdk = s;
+      watchMute(s);
       if (loading) s.game.loadingStart();
       syncGameplay();
     });
@@ -158,6 +176,12 @@ export const platform = {
 
   onAdPause(fn: (paused: boolean) => void): void {
     adPause = fn;
+  },
+
+  /** Звук вимкнено на самому CrazyGames (muteAudio) — має пріоритет над перемикачем у грі. */
+  onPortalMute(fn: (muted: boolean) => void): void {
+    muteCb = fn;
+    if (sdk) watchMute(sdk);
   },
 
   loadingStart(): void {

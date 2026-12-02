@@ -48,7 +48,10 @@ class Audio {
   private sfxBus: GainNode | null = null;
   private musicVol = 1;
   private sfxVol = 1;
+  /** Підсумок: вимкнено гравцем у грі або на порталі CrazyGames. */
   private muted = false;
+  private userMuted = false;
+  private portalMuted = false;
   private adPaused = false;
   private lastPick = 0;
   private combo = 0;
@@ -124,7 +127,20 @@ class Audio {
     return true;
   }
 
+  /** Перемикач звуку в грі. */
   setMuted(m: boolean): void {
+    this.userMuted = m;
+    this.applyMute();
+  }
+
+  /** Звук вимкнено на самому CrazyGames (SDK muteAudio): має пріоритет над перемикачем у грі. */
+  setPortalMuted(m: boolean): void {
+    this.portalMuted = m;
+    this.applyMute();
+  }
+
+  private applyMute(): void {
+    const m = this.userMuted || this.portalMuted;
     this.muted = m;
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
     // Без звуку трек не вантажимо: зекономить ~1.3 МБ тим, хто грає з вимкненим звуком
