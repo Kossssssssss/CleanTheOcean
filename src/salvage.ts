@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { SALVAGE, sprayStats } from './config';
 import { model } from './assets';
 import { modelMaterial } from './water';
+import { warmups } from './cull';
 import type { Bubbles } from './bubbles';
 import type { TrashField, TrashItem } from './trash';
 
@@ -55,6 +56,11 @@ export class Salvage {
   ) {
     this.items = trash.items.filter((it) => it.special);
     this.any = this.items.length > 0;
+    if (this.any) {
+      const bag = new THREE.Mesh(model('lift_bag'), this.bagMat);
+      this.pool.push(bag);
+      warmups.push(bag);
+    }
   }
 
   /** Відстань по горизонталі від водолаза до краю предмета (пляма, що зменшується, не тікає з-під розпилювача). */

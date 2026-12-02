@@ -10,6 +10,8 @@ let lowQuality = false;
 export function setWaterQuality(low: boolean): void {
   lowQuality = low;
 }
+/** Телефон: спрощена вода й менше прозорих ефектів. */
+export const waterLowQuality = (): boolean => lowQuality;
 
 // ---------- туман із градієнтом: угорі світліше, внизу темніше ----------
 // Підміняємо стандартні шматки шейдерів three, тож це діє на всі матеріали з туманом.
@@ -124,18 +126,74 @@ export interface PatchOpts {
   x0?: number;
   /** Сила світіння граней з атрибутом glow (див. assets.ts): світні тварини й сміття видно в темряві. */
   glow?: number;
+  /** Пісок дна: брижі, великі плями й зернистість (лише разом із caustics). */
+  sand?: boolean;
 }
+
+const SAND_GLSL = /* glsl */ `
+float sandHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float sandNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sandHash(i), sandHash(i + vec2(1.0, 0.0)), u.x), mix(sandHash(i + vec2(0.0, 1.0)), sandHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}`;
+
+/**
+ * Пісок: великі світлі й темні плями (видно здалеку), а зблизька — хвилясті брижі від течії й дрібне зерно.
+ * Брижі робимо тоном, а не нормаллю: світло падає майже згори, і нахил брижів на ньому не видно.
+ * Далеко брижі й зерно гаснуть, щоб не мерехтіли.
+ */
+const SAND_FRAG = /* glsl */ `
+{
+  vec2 sp = vCWorld.xz;
+  float sTone = (sandNoise(sp * 0.09) * 0.6 + sandNoise(sp * 0.31 + 7.0) * 0.4 - 0.5) * 0.32;
+  #ifndef CAUSTIC_LQ
+    float sDist = distance(vCWorld, cameraPosition);
+    float sNear = 1.0 - smoothstep(14.0, 38.0, sDist);
+    if (sNear > 0.0) {
+      vec2 sw = vec2(sandNoise(sp * 0.14 + 3.0), sandNoise(sp * 0.14 - 9.0)) * 3.2;
+      float ph = dot(sp + sw, vec2(0.8, 0.6)) * 8.0;
+      float rip = sin(ph) + 0.3 * sin(2.0 * ph);
+      float ra = sNear * smoothstep(0.75, 0.95, vCUp) * (0.5 + 0.5 * sandNoise(sp * 0.2 + 1.0));
+      sTone += rip * 0.17 * ra;
+      sTone += (sandNoise(sp * 11.0) - 0.5) * 0.12 * (1.0 - smoothstep(5.0, 16.0, sDist));
+    }
+  #endif
+  diffuseColor.rgb *= 1.0 + sTone;
+}`;
+
+/**
+ * Вигин тіла на поворотах. Кривизну (−1…1) модуль кладе в матрицю самої тварини — x-масштаб більший за y-масштаб
+ * на BEND_CODE·кривизна (0.2% — на око не видно). Так вона їде разом з екземпляром і після відсікання (cull.ts),
+ * без окремого атрибута. Див. bendScale().
+ */
+export const BEND_CODE = 0.002;
+
+/** Масштаб по x для тварини з масштабом `s` і кривизною `bend` (додатна — поворот уліво, до +x моделі). */
+export function bendScale(s: number, bend: number): number {
+  return s * (1 + BEND_CODE * Math.max(-1, Math.min(1, bend)));
+}
+
+// Голова й хвіст ідуть дугою в бік повороту: тіло вигинається, а не крутиться як палиця
+const BEND_GLSL = `transformed.x += swBend * uSwLen * 0.32 * (u * u - 0.25);`;
 
 const SWIM_GLSL: Record<Swim, string> = {
   fish: `{
     float u = position.z / uSwLen;
     float w = clamp((0.3 - u) / 1.3, 0.0, 1.0);
     transformed.x += sin(uTime * uSwFreq + swPh * 5.0 - u * 3.0) * uSwAmp * (w * w - 0.06);
+    ${BEND_GLSL}
   }`,
   body: `{
     float u = position.z / uSwLen;
     float w = clamp((0.2 - u) / 1.2, 0.0, 1.0);
     transformed.y += sin(uTime * uSwFreq + swPh * 3.0 - u * 2.5) * uSwAmp * w * w;
+    ${BEND_GLSL}
   }`,
   flap: `{
     float w = max(abs(position.x) - uSwX0, 0.0) / uSwLen;
@@ -187,11 +245,15 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
         '#include <begin_vertex>',
         `#include <begin_vertex>
         float swPh = 0.0;
+        float swBend = 0.0;
         #ifdef USE_INSTANCING
           swPh = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23;
+          swBend = length(instanceMatrix[0].xyz) / max(length(instanceMatrix[1].xyz), 1e-6) - 1.0;
         #else
           swPh = modelMatrix[3].x * 0.37 + modelMatrix[3].z * 0.23;
+          swBend = length(modelMatrix[0].xyz) / max(length(modelMatrix[1].xyz), 1e-6) - 1.0;
         #endif
+        swBend = clamp(swBend / ${BEND_CODE.toFixed(4)}, -1.0, 1.0);
         ${SWIM_GLSL[o.swim]}`,
       );
     }
@@ -224,8 +286,10 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
           uniform float uCaustic;
           varying vec3 vCWorld;
           varying float vCUp;
-          ${CAUSTICS_GLSL}`,
+          ${CAUSTICS_GLSL}
+          ${o.sand ? SAND_GLSL : ''}`,
         )
+        .replace('#include <color_fragment>', `#include <color_fragment>\n${o.sand ? SAND_FRAG : ''}`)
         .replace(
           '#include <opaque_fragment>',
           `float cDepth = exp(min(vCWorld.y, 0.0) / 16.0);
@@ -243,6 +307,47 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
 export function modelMaterial(o: PatchOpts = { caustics: true }, extra: THREE.MeshLambertMaterialParameters = {}) {
   return patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true, ...extra }), o);
 }
+
+// ---------- небо над водою ----------
+const SKY_GLSL = /* glsl */ `
+// Небо над водою: градієнт від блідого горизонту до синього зеніту, сонце там, звідки світить світло сцени,
+// і купчасті хмари на «стелі», що повільно пливуть. Видно, коли камера над водою (тло-сфера), а сонце відбивається й на морі.
+const vec3 SUN_DIR = vec3(0.302, 0.905, -0.302);
+const vec3 SKY_HORIZON = vec3(0.86, 0.93, 0.98);
+// Хеш без sin: sin великих чисел на частині відеокарт неточний — хмари різались прямими краями
+float skHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float skNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(skHash(i), skHash(i + vec2(1.0, 0.0)), u.x), mix(skHash(i + vec2(0.0, 1.0)), skHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float skFbm(vec2 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    s += a * skNoise(p);
+    p = p * 2.03 + vec2(17.0, 9.0);
+    a *= 0.5;
+  }
+  return s;
+}
+vec3 skyColor(vec3 D, float t) {
+  float h = max(D.y, 0.0);
+  vec3 col = mix(SKY_HORIZON, vec3(0.3, 0.56, 0.92), pow(h, 0.5));
+  float sd = max(dot(D, SUN_DIR), 0.0);
+  col += vec3(1.0, 0.95, 0.8) * (pow(sd, 8.0) * 0.3 + pow(sd, 400.0) * 2.5);
+  vec2 cuv = D.xz / max(D.y, 0.15) * 0.55 + vec2(t * 0.012, t * 0.006);
+  float n = skFbm(cuv);
+  float cl = smoothstep(0.44, 0.62, n) * smoothstep(0.04, 0.3, h);
+  vec3 cloud = mix(vec3(0.7, 0.74, 0.8), vec3(1.0), smoothstep(0.5, 0.85, n)) + vec3(1.0, 0.95, 0.85) * pow(sd, 6.0) * 0.35;
+  return mix(col, cloud, cl * 0.92);
+}
+`;
 
 // ---------- поверхня води, видима знизу ----------
 export function createSurface(): { mesh: THREE.Mesh; deep: THREE.Color; sky: THREE.Color } {
@@ -269,6 +374,7 @@ export function createSurface(): { mesh: THREE.Mesh; deep: THREE.Color; sky: THR
       uniform vec3 uSky;
       varying vec3 vW;
       #include <fog_pars_fragment>
+      ${SKY_GLSL}
       void main() {
         vec2 p = vW.xz;
         float t = uTime;
@@ -281,6 +387,17 @@ export function createSurface(): { mesh: THREE.Mesh; deep: THREE.Color; sky: THR
         // Вікно Снелла: під кутом бачимо небо, збоку — повне внутрішнє відбиття
         float win = smoothstep(0.58, 0.74, c);
         float rip = 0.5 + 0.5 * (g.x + g.y);
+        if (cameraPosition.y > vW.y) {
+          // Згори: море — вода, що під кутом відбиває світлий небосхил; на брижах блищить сонце; удалині тоне в серпанку
+          vec3 Nu = normalize(vec3(-g.x * 0.12, 1.0, -g.y * 0.12));
+          float fr = pow(1.0 - max(dot(Nu, V), 0.0), 4.0);
+          vec3 sea = mix(mix(uDeep * 0.6, vec3(0.04, 0.24, 0.38), 0.55) * (0.9 + 0.2 * rip), SKY_HORIZON, 0.08 + 0.8 * fr);
+          sea += vec3(1.0, 0.95, 0.85) * pow(max(dot(reflect(-V, Nu), SUN_DIR), 0.0), 150.0) * 1.2;
+          float far = distance(cameraPosition, vW);
+          sea = mix(sea, SKY_HORIZON, 1.0 - exp(-far * far * 0.00012));
+          gl_FragColor = vec4(sea, 0.97);
+          return;
+        }
         vec3 col = mix(uDeep * (0.85 + 0.3 * rip), uSky * (0.8 + 0.4 * rip), win);
         col += vec3(1.0) * pow(max(c, 0.0), 40.0) * 0.6 * win;
         gl_FragColor = vec4(col, mix(0.96, 0.7, win));
@@ -291,15 +408,16 @@ export function createSurface(): { mesh: THREE.Mesh; deep: THREE.Color; sky: THR
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(320, 320).rotateX(-Math.PI / 2), mat);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(440, 520).rotateX(-Math.PI / 2), mat);
   return { mesh, deep: uniforms.uDeep.value, sky: uniforms.uSky.value };
 }
 
-/** Тло-сфера навколо камери з тим самим градієнтом, що й туман. */
-export function createBackdrop(): { mesh: THREE.Mesh; color: THREE.Color } {
+/** Тло-сфера навколо камери з тим самим градієнтом, що й туман; над водою — небо з хмарами (`above` 0…1). */
+export function createBackdrop(): { mesh: THREE.Mesh; color: THREE.Color; above: { value: number } } {
   const color = new THREE.Color();
+  const above = { value: 0 };
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uFog: { value: color } },
+    uniforms: { uFog: { value: color }, uAbove: above, uTime: WATER.time },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
@@ -308,17 +426,22 @@ export function createBackdrop(): { mesh: THREE.Mesh; color: THREE.Color } {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uFog;
+      uniform float uAbove;
+      uniform float uTime;
       varying vec3 vDir;
+      ${SKY_GLSL}
       void main() {
-        float up = normalize(vDir).y;
-        gl_FragColor = vec4(uFog * mix(0.55, 1.45, smoothstep(-0.7, 0.9, up)), 1.0);
+        vec3 D = normalize(vDir);
+        vec3 col = uFog * mix(0.55, 1.45, smoothstep(-0.7, 0.9, D.y));
+        if (uAbove > 0.0) col = mix(col, D.y > 0.0 ? skyColor(D, uTime) : SKY_HORIZON, uAbove);
+        gl_FragColor = vec4(col, 1.0);
       }`,
     side: THREE.BackSide,
     depthWrite: false,
-    depthTest: false,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), mat);
-  mesh.renderOrder = -10;
+  // Останнім із непрозорого й з тестом глибини: фарбує лише пікселі, яких ніщо не закрило, а не весь екран
+  mesh.renderOrder = 2;
   mesh.frustumCulled = false;
-  return { mesh, color };
+  return { mesh, color, above };
 }

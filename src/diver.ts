@@ -19,6 +19,12 @@ const tmpQ = new THREE.Quaternion();
  * наскільки водолаз піднімається над дном, щоб дельфін не черкав пісок, і поза — руки тримають спинний плавець.
  */
 const RIDE = { y: -0.42, z: 1.0, pitch: 0.1, lift: 0.35, tilt: -0.04, armX: -0.5, armIn: 0.3, elbow: 0.1, legSpread: 0.12 };
+/** Де вздовж курсу (м від водолаза) лежить тіло дельфіна: від хвоста до носа. */
+const RIDE_BODY = [-0.4, 0.2, 0.8, 1.4, 2.0, 2.5];
+/** На скільки секунд уперед дивимось на дно, поки дельфін везе: на швидкості схил треба бачити заздалегідь. */
+const RIDE_LOOK = 0.45;
+/** Мінімум від дна (чи каменя) до центру водолаза верхи — тоді черево дельфіна не черкає рельєф. */
+const RIDE_CLEAR = 1.0;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function wrapAngle(a: number): number {
@@ -67,6 +73,8 @@ export class Diver {
   private bagPop = 0;
   private bagTrail = 0;
   private bagRoll = 0;
+  /** Згладжена швидкість повороту, рад/с: від неї нахил у віраж і вигин тіла. */
+  private turnRate = 0;
   /** 0…1 — наскільки водолаз у позі «верхи на дельфіні». */
   private ride = 0;
   /** Точка на тілі водолаза, де під ним пливе дельфін. */
@@ -227,10 +235,32 @@ export class Diver {
     const ax = this.pos.x + this.vel.x * 0.25;
     const az = this.pos.z + this.vel.z * 0.25;
     const rock = Math.max(rockTop(this.pos.x, this.pos.z, BODY.r), rockTop(ax, az, BODY.r)) + ROCK_CLEAR;
-    const climb = rock > ty;
+    let climb = rock > ty;
     if (climb) ty = Math.max(ty, Math.min(rock, WORLD.surfaceY));
+    // Верхи: дельфін довгий і далеко попереду водолаза — дно й каміння дивимось під усім його тілом і ще попереду по курсу
+    let bodyFloor = -Infinity;
+    if (r > 0.01) {
+      const fx = Math.sin(this.yaw);
+      const fz = Math.cos(this.yaw);
+      const groundAt = (s: number) => {
+        const x = this.pos.x + fx * s;
+        const z = this.pos.z + fz * s;
+        return Math.max(heightAt(x, z), rockTop(x, z, 0.3));
+      };
+      for (const s of RIDE_BODY) bodyFloor = Math.max(bodyFloor, groundAt(s));
+      const reach = Math.hypot(this.vel.x, this.vel.z) * RIDE_LOOK;
+      let ahead = bodyFloor;
+      for (let i = 1; i <= 4; i++) ahead = Math.max(ahead, groundAt(RIDE_BODY[RIDE_BODY.length - 1] + (reach * i) / 4));
+      const need = Math.min(ahead + RIDE_CLEAR * r, WORLD.surfaceY);
+      if (need > ty) {
+        ty = need;
+        climb = true;
+      }
+    }
     const y0 = this.pos.y;
-    this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * (climb ? 7 : 4)));
+    this.pos.y += (ty - this.pos.y) * (1 - Math.exp(-dt * (climb ? (r > 0.01 ? 10 : 7) : 4)));
+    // Страховка: навіть якщо не встигли піднятись плавно — дельфін не входить у рельєф
+    if (r > 0.5) this.pos.y = Math.max(this.pos.y, Math.min(bodyFloor + RIDE_CLEAR * 0.85, WORLD.surfaceY));
 
     const sp = Math.hypot(this.vel.x, this.vel.z);
     let turn = 0;
@@ -240,6 +270,9 @@ export class Diver {
       this.yaw += turn;
     }
     this.group.rotation.y = this.yaw;
+    this.turnRate += (clamp(turn / Math.max(dt, 1e-3), -6, 6) * (1 - r) - this.turnRate) * (1 - Math.exp(-dt * 6));
+    // Вигин на повороті: голова веде в бік повороту, ноги з ластами відстають назовні, тіло лягає у віраж
+    const bendT = clamp(this.turnRate / 6, -1, 1);
 
     // Нахил уздовж схилу: пливе вниз — голова опущена, вгору — піднята. Видно, що він тримається дна.
     const vy = (this.pos.y - y0) / Math.max(dt, 1e-3);
@@ -248,7 +281,8 @@ export class Diver {
 
     const kick = Math.min(1, sp / speed);
     this.body.position.y = Math.sin(this.t * 2) * 0.07 * (1 - 0.7 * r);
-    this.body.rotation.z = Math.sin(this.t * 1.3) * 0.05;
+    this.body.rotation.z = Math.sin(this.t * 1.3) * 0.05 - bendT * 0.35;
+    this.body.rotation.y = bendT * 0.18;
     this.body.rotation.x = lerp(0.12 - kick * 0.12, RIDE.tilt, r) + this.slope;
 
     // Ноги: поперемінний кроль від стегна, ласти запізнюються — «хлист».
@@ -260,8 +294,9 @@ export class Diver {
     for (let i = 0; i < 2; i++) {
       const s = i ? -1 : 1;
       this.legs[i].upper.rotation.x = s * legA * Math.sin(this.kickPhase);
-      this.legs[i].upper.rotation.y = s * RIDE.legSpread * r;
+      this.legs[i].upper.rotation.y = s * RIDE.legSpread * r + bendT * 0.38;
       this.legs[i].lower.rotation.x = s * finA * Math.sin(this.kickPhase - 1);
+      this.legs[i].lower.rotation.y = bendT * 0.3;
     }
 
     // Руки: брас — розвести в боки й назад, зігнути лікті, підтягнути й витягнути вперед; на місці — ледве гребуть

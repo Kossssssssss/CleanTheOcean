@@ -1,6 +1,37 @@
-// Процедурні звуки на WebAudio — без файлів.
+// Звуки дій (файли CC0, а де їх немає — синтез на WebAudio) + фонова музика моря (src/assets/audio, згенеровано на Runware).
+import { REGION } from './config';
+
+/** Петлі зі scripts/loop_music.py: кросфейд уже запечено, тож loop = true без шва. Вантажиться лише трек поточного моря. */
+const MUSIC = import.meta.glob<string>('./assets/audio/music_*.mp3', { query: '?url', import: 'default', eager: true });
+const MUSIC_VOL = 0.35;
+/** Петля буксира — сирий рівень файлу; гучність і зріз підібрано на art/raw/sfx/pick4.html. */
+const TOW_VOL = 0.58;
+const TOW_CUTOFF = 900;
+const SWIM_VOL = 0.07;
 
 export type Sfx = 'pickup' | 'deliver' | 'coin' | 'buy' | 'deny' | 'click' | 'sting' | 'rescue' | 'discover' | 'faint' | 'suck' | 'bloom' | 'step';
+
+/** Записані звуки (CC0: Kenney, OpenGameArt; підготовлено scripts/prep_sfx.py). Поки файл не декодовано — грає синтез. */
+const SFX_URL = import.meta.glob<string>('./assets/sfx/*.mp3', { query: '?url', import: 'default', eager: true });
+/** Дія → [файл, гучність]. */
+const SFX_FILE: Partial<Record<Sfx, [string, number]>> = {
+  pickup: ['pickup', 0.22],
+  coin: ['coin', 0.12],
+  suck: ['suck', 0.3],
+  deliver: ['deliver', 0.25],
+  buy: ['buy', 0.35],
+  rescue: ['rescue', 0.3],
+  bloom: ['bloom', 0.3],
+  faint: ['faint', 0.3],
+  deny: ['deny', 0.2],
+  click: ['click', 0.15],
+  sting: ['sting', 0.3],
+  discover: ['discover', 0.25],
+  step: ['deliver', 0.15],
+};
+
+/** Довжина спільного буфера білого шуму, с (найдовший звук із шумом — 1.4 с). */
+const NOISE_LEN = 2;
 
 interface ToneOpts {
   type?: OscillatorType;
@@ -12,10 +43,23 @@ interface ToneOpts {
 class Audio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** Окремі гучності музики й звуків (налаштування) — під спільним master. */
+  private musicBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private musicVol = 1;
+  private sfxVol = 1;
   private muted = false;
   private adPaused = false;
   private lastPick = 0;
   private combo = 0;
+  private white: AudioBuffer | null = null;
+  private musicOn = false;
+  private musicSrc: { src: AudioBufferSourceNode; g: GainNode } | null = null;
+  /** Росте з кожною зміною моря: трек, що довантажився для старого моря, не вмикаємо. */
+  private musicGen = 0;
+  private bufs = new Map<string, AudioBuffer>();
+  private towSrc: { src: AudioBufferSourceNode; g: GainNode } | null = null;
+  private swimT = 0.5;
 
   /** Викликати з обробника жесту користувача. */
   unlock(): void {
@@ -29,12 +73,163 @@ class Audio {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.8;
     this.master.connect(this.ctx.destination);
-    this.ambient();
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.gain.value = this.musicVol ** 2;
+    this.musicBus.connect(this.master);
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = this.sfxVol ** 2;
+    this.sfxBus.connect(this.master);
+    this.loadSfx();
+    if (!this.muted && this.musicVol > 0) void this.music();
+  }
+
+  /** Усі записані звуки разом ~60 КБ — вантажимо одразу після першого жесту. */
+  private loadSfx(): void {
+    const c = this.ctx!;
+    for (const [path, url] of Object.entries(SFX_URL)) {
+      const name = path.slice(path.lastIndexOf('/') + 1, -4);
+      void fetch(url)
+        .then((r) => r.arrayBuffer())
+        .then((b) => c.decodeAudioData(b))
+        .then((buf) => this.bufs.set(name, buf))
+        .catch(() => undefined);
+    }
+  }
+
+  /** Зіграти записаний звук; false — файл ще не готовий, тоді грає синтез. */
+  private sample(name: Sfx, rate = 1): boolean {
+    const f = SFX_FILE[name];
+    return !!f && this.playBuf(f[0], f[1], rate);
+  }
+
+  /** Зіграти декодований файл раз; `cutoff` > 0 — приглушити високі, як під водою. false — файл ще не готовий. */
+  private playBuf(file: string, vol: number, rate = 1, cutoff = 0): boolean {
+    const buf = this.bufs.get(file);
+    if (!buf) return false;
+    const c = this.ctx!;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = c.createGain();
+    g.gain.value = vol;
+    let out: AudioNode = src;
+    if (cutoff) {
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = cutoff;
+      out = out.connect(f);
+    }
+    out.connect(g).connect(this.sfxBus!);
+    src.start();
+    return true;
   }
 
   setMuted(m: boolean): void {
     this.muted = m;
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
+    // Без звуку трек не вантажимо: зекономить ~1.3 МБ тим, хто грає з вимкненим звуком
+    if (!m && this.ctx && this.musicVol > 0) void this.music();
+  }
+
+  /** Гучність музики й звуків 0…1 (повзунки в налаштуваннях; квадрат — щоб на слух рівномірно). */
+  setVolumes(music: number, sfx: number): void {
+    this.musicVol = music;
+    this.sfxVol = sfx;
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.musicBus!.gain.setTargetAtTime(music ** 2, t, 0.05);
+    this.sfxBus!.gain.setTargetAtTime(sfx ** 2, t, 0.05);
+    if (!this.muted && music > 0) void this.music();
+  }
+
+  /** Фоновий трек моря: завантажити раз і крутити по колу, з'являється за кілька секунд. */
+  private async music(): Promise<void> {
+    if (this.musicOn) return;
+    const url = MUSIC[`./assets/audio/music_${REGION.id}.mp3`];
+    if (!url) return;
+    this.musicOn = true;
+    const gen = this.musicGen;
+    try {
+      const c = this.ctx!;
+      const buf = await c.decodeAudioData(await (await fetch(url)).arrayBuffer());
+      if (gen !== this.musicGen) return; // поки вантажився, гравець уже переплив в інше море
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, c.currentTime);
+      g.gain.linearRampToValueAtTime(MUSIC_VOL, c.currentTime + 4);
+      src.connect(g).connect(this.musicBus!);
+      src.start();
+      this.musicSrc = { src, g };
+    } catch {
+      if (gen === this.musicGen) this.musicOn = false;
+    }
+  }
+
+  /** Інше море — інший трек: старий стихає, новий (уже для поточного REGION) з'являється. */
+  switchMusic(): void {
+    this.musicGen++;
+    this.musicOn = false;
+    const m = this.musicSrc;
+    this.musicSrc = null;
+    if (m && this.ctx) {
+      const t = this.ctx.currentTime;
+      m.g.gain.cancelScheduledValues(t);
+      m.g.gain.setValueAtTime(m.g.gain.value, t);
+      m.g.gain.linearRampToValueAtTime(0, t + 1);
+      m.src.stop(t + 1.05);
+    }
+    if (this.ctx && !this.muted && this.musicVol > 0) void this.music();
+  }
+
+  /**
+   * Тихі гребки, поки водолаз пливе сам: не щокроку, а раз на 2–3 с, з трохи різною висотою.
+   * Викликати щокадру; `moving` — гравець зараз керує рухом.
+   */
+  swimming(dt: number, moving: boolean): void {
+    if (!moving) {
+      // Перший гребок — невдовзі після того, як рушив
+      this.swimT = Math.min(this.swimT, 0.5);
+      return;
+    }
+    this.swimT -= dt;
+    if (this.swimT > 0) return;
+    this.swimT = 2.2 + Math.random();
+    if (this.ctx && !this.muted) this.playBuf('swim', SWIM_VOL, 0.9 + Math.random() * 0.2, 1800);
+  }
+
+  /**
+   * Дельфін тягне водолаза: петля свисту вітру (CC0), приглушена фільтром, щоб звучала як швидкий рух під водою.
+   * Викликати щокадру — сама вмикається й плавно стихає, коли буксир закінчився.
+   */
+  setTow(on: boolean): void {
+    if (!this.ctx || on === !!this.towSrc) return;
+    const c = this.ctx;
+    if (on) {
+      const buf = this.bufs.get('tow');
+      if (!buf || this.muted) return;
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = TOW_CUTOFF;
+      f.Q.value = 0.7;
+      const g = c.createGain();
+      g.gain.setValueAtTime(0, c.currentTime);
+      g.gain.linearRampToValueAtTime(TOW_VOL, c.currentTime + 0.4);
+      src.connect(f).connect(g).connect(this.sfxBus!);
+      src.start();
+      this.towSrc = { src, g };
+    } else {
+      const { src, g } = this.towSrc!;
+      g.gain.cancelScheduledValues(c.currentTime);
+      g.gain.setValueAtTime(g.gain.value, c.currentTime);
+      g.gain.linearRampToValueAtTime(0, c.currentTime + 0.8);
+      src.stop(c.currentTime + 0.85);
+      this.towSrc = null;
+    }
   }
 
   setAdPause(p: boolean): void {
@@ -46,12 +241,15 @@ class Audio {
 
   play(name: Sfx): void {
     if (!this.ctx || this.muted) return;
+    if (name !== 'pickup' && this.sample(name)) return;
     switch (name) {
       case 'pickup': {
         const now = performance.now();
         if (now - this.lastPick < 45) return;
         this.combo = now - this.lastPick < 700 ? Math.min(this.combo + 1, 10) : 0;
         this.lastPick = now;
+        // Комбо піднімає тон на півтон за кожен підбір поспіль
+        if (this.sample('pickup', Math.pow(2, this.combo / 12))) break;
         const f = 520 * Math.pow(2, this.combo / 12);
         this.tone(f, 0.09, { type: 'triangle', vol: 0.1, to: f * 1.5 });
         break;
@@ -111,36 +309,44 @@ class Audio {
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(o.vol ?? 0.1, t0 + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g).connect(this.master!);
+    osc.connect(g).connect(this.sfxBus!);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
   }
 
+  /**
+   * Білий шум для noise() і sweep(): один буфер на 2 с, створений раз, і кожен звук бере з нього випадковий шматок.
+   * Раніше на кожен звук генерувались десятки тисяч семплів — помітно на телефоні в момент продажу сміття.
+   */
+  private noiseSrc(dur: number): AudioBufferSourceNode {
+    const c = this.ctx!;
+    if (!this.white) {
+      this.white = c.createBuffer(1, c.sampleRate * NOISE_LEN, c.sampleRate);
+      const d = this.white.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const src = c.createBufferSource();
+    src.buffer = this.white;
+    src.start(c.currentTime, Math.random() * Math.max(0, NOISE_LEN - dur), dur);
+    return src;
+  }
+
   private noise(dur: number, vol: number, freq: number): void {
     const c = this.ctx!;
-    const buf = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const src = c.createBufferSource();
-    src.buffer = buf;
+    const src = this.noiseSrc(dur);
     const f = c.createBiquadFilter();
     f.type = 'lowpass';
     f.frequency.value = freq;
     const g = c.createGain();
     g.gain.setValueAtTime(vol, c.currentTime);
     g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
-    src.connect(f).connect(g).connect(this.master!);
-    src.start();
+    src.connect(f).connect(g).connect(this.sfxBus!);
   }
 
   /** Шум, що «засмоктується»: смуговий фільтр із частотою, що росте. */
   private sweep(dur: number, vol: number, f0: number, f1: number): void {
     const c = this.ctx!;
-    const buf = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const src = c.createBufferSource();
-    src.buffer = buf;
+    const src = this.noiseSrc(dur);
     const f = c.createBiquadFilter();
     f.type = 'bandpass';
     f.Q.value = 2.5;
@@ -150,31 +356,7 @@ class Audio {
     g.gain.setValueAtTime(0.0001, c.currentTime);
     g.gain.exponentialRampToValueAtTime(vol, c.currentTime + dur * 0.3);
     g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
-    src.connect(f).connect(g).connect(this.master!);
-    src.start();
-  }
-
-  /** Глухий підводний гул — коричневий шум через низькочастотний фільтр. */
-  private ambient(): void {
-    const c = this.ctx!;
-    const len = c.sampleRate * 3;
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < len; i++) {
-      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
-      d[i] = last * 3.5;
-    }
-    const src = c.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const f = c.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 420;
-    const g = c.createGain();
-    g.gain.value = 0.22;
-    src.connect(f).connect(g).connect(this.master!);
-    src.start();
+    src.connect(f).connect(g).connect(this.sfxBus!);
   }
 }
 

@@ -657,3 +657,156 @@
 - input_image_0: —
 - input_image_1: —
 - промпт: Minimalist flat UI line icon of a single bold check mark inside a circle, drawn with a single uniform bold thick rounded white stroke, outline only, no fill, no shading, no text, simple geometric shapes, centered with generous padding, pure solid black background, clean vector glyph like a modern mobile game HUD icon
+
+## art/raw/audio/music_harbor_s22.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 22, ціна $0.0111
+- промпт: melancholic hopeful old harbor music instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 76 BPM, felt piano motif, soft muted guitar, low clarinet, warm upright bass, distant metallic chimes, quiet determination, rusty and calm, minor key turning hopeful, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_reef_s11.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 11, ціна $0.0111
+- промпт: playful tropical coral reef music instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 96 BPM, steel drum and marimba melody, plucked ukulele, soft hand percussion and congas, round warm bass, glockenspiel sparkles, cheerful and curious, bright major key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_trench_s22.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 22, ціна $0.0111
+- промпт: dark deep sea trench ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 60 BPM, deep warm drones, slow evolving synth pads, distant whale-like low tones, sparse celesta notes with long echo, soft heartbeat-like pulse, mysterious and awe-inspiring but not scary, minor key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_bay_s22.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 22, ціна $0.0111
+- промпт: calm sunny shallow bay ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 80 BPM, soft marimba and kalimba patterns, warm felt piano, gentle airy synth pad, light shaker, glassy bubbly bell sparkles, relaxed and hopeful, bright major key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_kelp_s22.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 22, ціна $0.0111
+- промпт: mysterious gentle kelp forest ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 72 BPM, slow harp arpeggios, soft vibraphone chords, airy flute melody, warm cello drone, light rain stick, swaying and dreamy, dorian mode, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_trench_s11.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 11, ціна $0.0111
+- промпт: dark deep sea trench ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 60 BPM, deep warm drones, slow evolving synth pads, distant whale-like low tones, sparse celesta notes with long echo, soft heartbeat-like pulse, mysterious and awe-inspiring but not scary, minor key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_bay_s11.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 11, ціна $0.0111
+- промпт: calm sunny shallow bay ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 80 BPM, soft marimba and kalimba patterns, warm felt piano, gentle airy synth pad, light shaker, glassy bubbly bell sparkles, relaxed and hopeful, bright major key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_kelp_s11.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 11, ціна $0.01335
+- промпт: mysterious gentle kelp forest ambient instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 72 BPM, slow harp arpeggios, soft vibraphone chords, airy flute melody, warm cello drone, light rain stick, swaying and dreamy, dorian mode, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_harbor_s11.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 11, ціна $0.0111
+- промпт: melancholic hopeful old harbor music instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 76 BPM, felt piano motif, soft muted guitar, low clarinet, warm upright bass, distant metallic chimes, quiet determination, rusty and calm, minor key turning hopeful, steady even energy from start to end, seamless loopable background music
+
+## art/raw/audio/music_reef_s22.mp3
+- дата: 2026-12-02 13:19
+- модель: runware runware:ace-step@v1.5-xl-base, 90 с, seed 22, ціна $0.0111
+- промпт: playful tropical coral reef music instrumental, no vocals, for a cozy colorful underwater game about a diver cleaning up the ocean, 96 BPM, steel drum and marimba melody, plucked ukulele, soft hand percussion and congas, round warm bass, glockenspiel sparkles, cheerful and curious, bright major key, steady even energy from start to end, seamless loopable background music
+
+## art/raw/sfx/gen/tow_dolphin_s11.mp3
+- дата: 2026-12-02 14:10
+- модель: runware mirelo:1@1, 5 с, seed 11, ціна $0.05
+- промпт: a playful dolphin swimming fast underwater, cheerful dolphin clicks and high whistles, soft rushing water and bubbles, continuous, no music
+
+## art/raw/cover_plate_11.png
+- дата: 2026-12-02 17:42
+- модель: runware flux-2-klein-9b-kv, 2048x1152, seed 11, ціна $0.00299
+- input_image_0: art/ref/game_reef_512.png
+- input_image_1: art/ref/game_dirty_512.png
+- промпт: Bright cheerful game cover key art. A friendly scuba diver in a black and orange wetsuit with yellow air tanks, holding a mesh bag full of plastic bottles and cans, swims happily next to a big green sea turtle, both large in the center foreground. Underwater ocean scene split diagonally: the left side is murky green water with floating plastic bags, bottles, tires and cans over a grey sandy seabed; the right side is crystal clear bright turquoise water with sun rays from the surface, colorful coral reef, pink and purple corals, schools of blue and yellow tropical fish, sparkles of light. Wide landscape game cover, the scene fills the entire image. Bright saturated colors, soft sunlight, smooth low-poly 3D cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_plate_33.png
+- дата: 2026-12-02 17:42
+- модель: runware flux-2-klein-9b-kv, 2048x1152, seed 33, ціна $0.00299
+- input_image_0: art/ref/game_reef_512.png
+- input_image_1: art/ref/game_dirty_512.png
+- промпт: Bright cheerful game cover key art. A friendly scuba diver in a black and orange wetsuit with yellow air tanks, holding a mesh bag full of plastic bottles and cans, swims happily next to a big green sea turtle, both large in the center foreground. Underwater ocean scene split diagonally: the left side is murky green water with floating plastic bags, bottles, tires and cans over a grey sandy seabed; the right side is crystal clear bright turquoise water with sun rays from the surface, colorful coral reef, pink and purple corals, schools of blue and yellow tropical fish, sparkles of light. Wide landscape game cover, the scene fills the entire image. Bright saturated colors, soft sunlight, smooth low-poly 3D cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_plate_22.png
+- дата: 2026-12-02 17:42
+- модель: runware flux-2-klein-9b-kv, 2048x1152, seed 22, ціна $0.00299
+- input_image_0: art/ref/game_reef_512.png
+- input_image_1: art/ref/game_dirty_512.png
+- промпт: Bright cheerful game cover key art. A friendly scuba diver in a black and orange wetsuit with yellow air tanks, holding a mesh bag full of plastic bottles and cans, swims happily next to a big green sea turtle, both large in the center foreground. Underwater ocean scene split diagonally: the left side is murky green water with floating plastic bags, bottles, tires and cans over a grey sandy seabed; the right side is crystal clear bright turquoise water with sun rays from the surface, colorful coral reef, pink and purple corals, schools of blue and yellow tropical fish, sparkles of light. Wide landscape game cover, the scene fills the entire image. Bright saturated colors, soft sunlight, smooth low-poly 3D cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_plate_44.png
+- дата: 2026-12-02 17:42
+- модель: runware flux-2-klein-9b-kv, 2048x1152, seed 44, ціна $0.00299
+- input_image_0: art/ref/game_reef_512.png
+- input_image_1: art/ref/game_dirty_512.png
+- промпт: Bright cheerful game cover key art. A friendly scuba diver in a black and orange wetsuit with yellow air tanks, holding a mesh bag full of plastic bottles and cans, swims happily next to a big green sea turtle, both large in the center foreground. Underwater ocean scene split diagonally: the left side is murky green water with floating plastic bags, bottles, tires and cans over a grey sandy seabed; the right side is crystal clear bright turquoise water with sun rays from the surface, colorful coral reef, pink and purple corals, schools of blue and yellow tropical fish, sparkles of light. Wide landscape game cover, the scene fills the entire image. Bright saturated colors, soft sunlight, smooth low-poly 3D cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/title_33.png
+- дата: 2026-12-02 17:43
+- модель: runware flux-2-klein-9b-kv, 2048x1024, seed 33, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: The game title "CLEAN THE OCEAN" in big bold rounded cartoon letters on two lines: "CLEAN THE" small on top, "OCEAN" large below. Bright white letters with a soft turquoise to deep blue gradient on the bottom half, a thick dark navy blue outline and a darker blue bottom edge for depth, small water droplet shine highlights. Centered in the image, the flat solid pure green background fills the entire image edge to edge. Bright saturated colors, smooth cartoon shading, polished mobile game logo in the style of the reference image
+
+## art/raw/title_11.png
+- дата: 2026-12-02 17:43
+- модель: runware flux-2-klein-9b-kv, 2048x1024, seed 11, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: The game title "CLEAN THE OCEAN" in big bold rounded cartoon letters on two lines: "CLEAN THE" small on top, "OCEAN" large below. Bright white letters with a soft turquoise to deep blue gradient on the bottom half, a thick dark navy blue outline and a darker blue bottom edge for depth, small water droplet shine highlights. Centered in the image, the flat solid pure green background fills the entire image edge to edge. Bright saturated colors, smooth cartoon shading, polished mobile game logo in the style of the reference image
+
+## art/raw/title_44.png
+- дата: 2026-12-02 17:43
+- модель: runware flux-2-klein-9b-kv, 2048x1024, seed 44, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: The game title "CLEAN THE OCEAN" in big bold rounded cartoon letters on two lines: "CLEAN THE" small on top, "OCEAN" large below. Bright white letters with a soft turquoise to deep blue gradient on the bottom half, a thick dark navy blue outline and a darker blue bottom edge for depth, small water droplet shine highlights. Centered in the image, the flat solid pure green background fills the entire image edge to edge. Bright saturated colors, smooth cartoon shading, polished mobile game logo in the style of the reference image
+
+## art/raw/title_22.png
+- дата: 2026-12-02 17:43
+- модель: runware flux-2-klein-9b-kv, 2048x1024, seed 22, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: The game title "CLEAN THE OCEAN" in big bold rounded cartoon letters on two lines: "CLEAN THE" small on top, "OCEAN" large below. Bright white letters with a soft turquoise to deep blue gradient on the bottom half, a thick dark navy blue outline and a darker blue bottom edge for depth, small water droplet shine highlights. Centered in the image, the flat solid pure green background fills the entire image edge to edge. Bright saturated colors, smooth cartoon shading, polished mobile game logo in the style of the reference image
+
+## art/raw/cover_square_11.png
+- дата: 2026-12-02 17:44
+- модель: runware flux-2-klein-9b-kv, 1536x1536, seed 11, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: Square game cover. The diver and turtle are large in the lower middle of the image; the top quarter of the image is open water with sun rays and bubbles, empty, without characters. A cheerful boy scuba diver with brown hair, diving mask and yellow air tank rides on the back of a big friendly green sea turtle, holding a mesh bag full of plastic bottles and cans, exactly like the reference image. Underwater scene split diagonally: the left side is murky green water with floating plastic bags, bottles, cans and old tires on the seabed; the right side is crystal clear bright turquoise water with sun rays, colorful pink, purple and orange coral reef and schools of blue and yellow tropical fish, sparkles. Bright saturated colors, soft sunlight, smooth cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_port_11.png
+- дата: 2026-12-02 17:44
+- модель: runware flux-2-klein-9b-kv, 1152x1728, seed 11, ціна $0.00195
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: Tall portrait game cover. The diver and turtle are large in the lower middle of the image; the upper third of the image is open water with sun rays and bubbles, empty, without characters. A cheerful boy scuba diver with brown hair, diving mask and yellow air tank rides on the back of a big friendly green sea turtle, holding a mesh bag full of plastic bottles and cans, exactly like the reference image. Underwater scene split diagonally: the left side is murky green water with floating plastic bags, bottles, cans and old tires on the seabed; the right side is crystal clear bright turquoise water with sun rays, colorful pink, purple and orange coral reef and schools of blue and yellow tropical fish, sparkles. Bright saturated colors, soft sunlight, smooth cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_square_22.png
+- дата: 2026-12-02 17:44
+- модель: runware flux-2-klein-9b-kv, 1536x1536, seed 22, ціна $0.00299
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: Square game cover. The diver and turtle are large in the lower middle of the image; the top quarter of the image is open water with sun rays and bubbles, empty, without characters. A cheerful boy scuba diver with brown hair, diving mask and yellow air tank rides on the back of a big friendly green sea turtle, holding a mesh bag full of plastic bottles and cans, exactly like the reference image. Underwater scene split diagonally: the left side is murky green water with floating plastic bags, bottles, cans and old tires on the seabed; the right side is crystal clear bright turquoise water with sun rays, colorful pink, purple and orange coral reef and schools of blue and yellow tropical fish, sparkles. Bright saturated colors, soft sunlight, smooth cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/cover_port_22.png
+- дата: 2026-12-02 17:44
+- модель: runware flux-2-klein-9b-kv, 1152x1728, seed 22, ціна $0.00195
+- input_image_0: art/ref/cover_plate_33_512.png
+- input_image_1: —
+- промпт: Tall portrait game cover. The diver and turtle are large in the lower middle of the image; the upper third of the image is open water with sun rays and bubbles, empty, without characters. A cheerful boy scuba diver with brown hair, diving mask and yellow air tank rides on the back of a big friendly green sea turtle, holding a mesh bag full of plastic bottles and cans, exactly like the reference image. Underwater scene split diagonally: the left side is murky green water with floating plastic bags, bottles, cans and old tires on the seabed; the right side is crystal clear bright turquoise water with sun rays, colorful pink, purple and orange coral reef and schools of blue and yellow tropical fish, sparkles. Bright saturated colors, soft sunlight, smooth cartoon shading, polished mobile game key art in the style of the reference image
+
+## art/raw/port_ext_5.png
+- дата: 2026-12-02 18:23
+- модель: runware flux-2-klein-9b-kv, 1024x1536, seed 5, ціна $0.00195
+- input_image_0: art/ref/port_canvas_512.png
+- input_image_1: —
+- промпт: Extend this exact illustration to fill the whole tall frame. Keep the cartoon diver boy, the green sea turtle, the net bag of bottles, the fish and corals in the middle exactly as they are, same position and size. Repaint the blurry empty area at the top as more of the same underwater scene in the same bright cartoon style: open water rising toward the sunlit surface with soft god rays and bubbles, the left side murky green water with a floating plastic bag, the right side clear turquoise water with a few blue tang fish. Repaint the blurry area at the bottom as sandy seabed: on the left littered with a can and a bottle, on the right colorful pink and purple corals with small fish. No text, no logo, no border.
+
+## art/raw/port_ext_6.png
+- дата: 2026-12-02 18:23
+- модель: runware flux-2-klein-9b-kv, 1024x1536, seed 6, ціна $0.00195
+- input_image_0: art/ref/port_canvas_512.png
+- input_image_1: —
+- промпт: Extend this exact illustration to fill the whole tall frame. Keep the cartoon diver boy, the green sea turtle, the net bag of bottles, the fish and corals in the middle exactly as they are, same position and size. Repaint the blurry empty area at the top as more of the same underwater scene in the same bright cartoon style: open water rising toward the sunlit surface with soft god rays and bubbles, the left side murky green water with a floating plastic bag, the right side clear turquoise water with a few blue tang fish. Repaint the blurry area at the bottom as sandy seabed: on the left littered with a can and a bottle, on the right colorful pink and purple corals with small fish. No text, no logo, no border.

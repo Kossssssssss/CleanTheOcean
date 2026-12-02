@@ -20,6 +20,26 @@
         color: #cfeeff;
         font: 700 22px 'Nunito Variable', system-ui, sans-serif;
         letter-spacing: 0.02em;
+        z-index: 100;
+        transition: opacity 0.4s, visibility 0s;
+      }
+      /* Гра готова: заставка тане (між морями — з'являється знову) */
+      #loading.off {
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 0.4s, visibility 0s 0.4s;
+      }
+      /* Телефон тримають вертикально — гра повернута на 90° (src/view.ts), і заставка теж */
+      @media (pointer: coarse) and (orientation: portrait) {
+        #loading {
+          inset: 0 auto auto 0;
+          width: 100vh;
+          height: 100vw;
+          width: 100dvh;
+          height: 100dvw;
+          transform-origin: 0 0;
+          transform: translateX(100vw) rotate(90deg);
+        }
       }
       .ld-tile {
         width: 120px;

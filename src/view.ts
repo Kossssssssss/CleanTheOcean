@@ -24,6 +24,7 @@ export function updateView(app: HTMLElement): void {
   }
   app.classList.toggle('rotated', rotated);
   app.classList.toggle('narrow', view.w <= 480);
+  app.classList.toggle('short', view.h <= 480);
 }
 
 /** Координати події (clientX/Y) → координати всередині гри. */

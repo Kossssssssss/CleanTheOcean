@@ -54,11 +54,11 @@ import { Bubbles } from './bubbles';
 import { Fx } from './fx';
 import { Salvage } from './salvage';
 import { clearOf, collide, inWreck } from './wreck';
-import { collideRocks, rockTop } from './rocks';
+import { collideRocks, resetRocks, rockTop } from './rocks';
 import { updateView, view } from './view';
-import { cullInstances } from './cull';
+import { cullInstances, lightInView, resetCull, uncullAll, warmups } from './cull';
 import { Lamp, darknessAt } from './dark';
-import { Coach, ICON } from './coach';
+import { Coach, ICON, keyName } from './coach';
 import { tutorialSteps } from './tutorial';
 import { telemetry } from './telemetry';
 import { initSentry, reportError } from './sentry';
@@ -67,6 +67,9 @@ import { initSentry, reportError } from './sentry';
 const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 /** Для тестів на телефоні: з ?debug усі моря на карті відкриті одразу. */
 const OPEN_ALL_SEAS = new URLSearchParams(location.search).has('debug');
+
+// Запис відео-прев'ю для CrazyGames (у консолі: trailer.record(1920, 1080)) — лише dev, у збірку не потрапляє
+if (import.meta.env.DEV) void import('./trailer').then((m) => m.installTrailer());
 
 void platform
   .init()
@@ -80,28 +83,82 @@ void platform
     return Promise.all([loadLang(code), loadModels()]);
   })
   .then(start)
-  .catch((e: unknown) => {
-    console.error(e);
-    reportError(e);
-    telemetry.track('boot_fail', { msg: String(e).slice(0, 200) });
-    telemetry.flush();
-    const el = document.getElementById('loading');
-    if (el) el.textContent = 'Failed to load the game. Please reload.';
+  .catch((e: unknown) => bootFailed(e, 'boot_fail'));
+
+function bootFailed(e: unknown, ev: string): void {
+  console.error(e);
+  reportError(e);
+  telemetry.track(ev, { msg: String(e).slice(0, 200) });
+  telemetry.flush();
+  const el = document.getElementById('loading');
+  if (el) {
+    el.classList.remove('off');
+    el.textContent = 'Failed to load the game. Please reload.';
+  }
+}
+
+/** Екран завантаження з index.html: на старті й під час переходу між морями. */
+function showLoading(on: boolean): void {
+  document.getElementById('loading')?.classList.toggle('off', !on);
+}
+
+/** Один WebGL-контекст на всю сесію: між морями перебудовується лише сцена. */
+let gl: THREE.WebGLRenderer | null = null;
+/** Прибрати поточну гру (сцену, слухачів, HUD) перед перебудовою для іншого моря. */
+let stopGame: (() => void) | null = null;
+/** Коли почався перехід в інше море (0 — перший запуск сторінки). */
+let travelAt = 0;
+
+/** Перепливти в інше море без перезавантаження сторінки: прибрати старий світ і зібрати новий. */
+function rebuild(): void {
+  travelAt = performance.now();
+  stopGame?.();
+  stopGame = null;
+  resetCull();
+  resetRocks();
+  audio.switchMusic();
+  start();
+}
+
+/** Звільнити GPU-ресурси всього, що є в сцені (спільні геометрії моделей завантажаться знову за потреби). */
+function disposeScene(scene: THREE.Scene): void {
+  const mats = new Set<THREE.Material>();
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    if (m.material) for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mats.add(mat);
+    (o as { dispose?: () => void }).dispose?.(); // InstancedMesh, світло з тінню
   });
+  for (const mat of mats) {
+    for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+    mat.dispose();
+  }
+  scene.clear();
+}
 
 function start(): void {
-  document.getElementById('loading')?.remove();
   const app = document.getElementById('app')!;
   const isTouch = matchMedia('(pointer: coarse)').matches;
   setWaterQuality(isTouch);
   updateView(app);
+  /** Слухачі цієї гри: знімаються всі разом, коли перепливаємо в інше море. */
+  const ctl = new AbortController();
+  const on = { signal: ctl.signal };
+  const travelled = travelAt > 0;
 
-  const renderer = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
   // Найвища роздільність; якщо кадри не встигають, adaptResolution() її знижує (див. нижче)
   const PR_MAX = Math.min(devicePixelRatio, isTouch ? 1.5 : 2);
-  renderer.setPixelRatio(PR_MAX);
+  if (!gl) {
+    gl = new THREE.WebGLRenderer({ antialias: !isTouch, powerPreference: 'high-performance' });
+    // Перевірка помилок шейдерів (getProgramInfoLog) змушує чекати на компіляцію в момент першого використання —
+    // ривок, коли щось уперше з'являється в кадрі. Потрібна лише під час розробки
+    gl.debug.checkShaderErrors = import.meta.env.DEV;
+    gl.setPixelRatio(PR_MAX);
+    gl.domElement.addEventListener('webglcontextlost', () => telemetry.track('gl_lost'));
+    app.appendChild(gl.domElement);
+  }
+  const renderer = gl;
   renderer.setSize(view.w, view.h);
-  app.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x41604a, 0.05);
@@ -130,7 +187,7 @@ function start(): void {
   const salvage = new Salvage(scene, trash, bubbles);
   // Западина: ліхтар водолаза (у морях без темряви його немає взагалі — і зайвих світел у шейдерах теж)
   const lamp = REGION.dark ? new Lamp(scene) : null;
-  const input = new Input(renderer.domElement, app);
+  const input = new Input(renderer.domElement, app, ctl.signal);
   input.setLabel(L.padMove);
   const hud = new Hud(app);
 
@@ -146,7 +203,8 @@ function start(): void {
   // ---------- стан ----------
   const fresh = S.time === 0 && S.delivered === 0;
   telemetry.context(() => ({ region: REGION.id, gt: S.time }));
-  telemetry.track('start', {
+  // Перехід між морями — та сама сесія, не новий старт
+  if (!travelled) telemetry.track('start', {
     new: fresh,
     lang: document.documentElement.lang || null,
     touch: isTouch,
@@ -155,16 +213,15 @@ function start(): void {
     coins: S.coins,
     seas: REGION_IDS.filter((id) => S.regions[id]).length,
   });
-  renderer.domElement.addEventListener('webglcontextlost', () => telemetry.track('gl_lost'));
   const species = new Set<SpeciesId>(RS.species);
   /** Скільки видів поточного регіону вже знайдено. */
   const foundHere = () => SPECIES.filter((sp) => species.has(sp.id)).length;
   /** Вид знайдено хоч у якомусь регіоні (риби-прибиральники повертаються в Бухті). */
   const foundAnywhere = (id: SpeciesId) => species.has(id) || Object.values(S.regions).some((r) => r?.species.includes(id));
-  /** Індекс найдальшого регіону, де вже був гравець: від нього залежать найвищі рівні спорядження. */
-  const gearTier = () => Math.max(...REGION_IDS.map((id, i) => (S.regions[id] ? i : 0)));
+  /** Індекс поточного моря: від нього залежать найвищі рівні спорядження (у кожному морі прокачка своя). */
+  const gearTier = () => REGION_IDS.indexOf(REGION.id);
   const firstVisit = RS.zoneTime.every((t) => t === 0) && S.time > 0;
-  let stats = statsFor(S.levels);
+  let stats = statsFor(RS.levels);
   let oxygen = stats.oxygen;
   const cargo: TrashItem[] = [];
   let lostHaul: TrashItem[] = [];
@@ -173,7 +230,7 @@ function start(): void {
   let lowWarned = false;
   let fullWarned = false;
   /** Надувних мішків лишилось на це пірнання (поповнюються біля станції). */
-  let bags = S.levels.lift;
+  let bags = RS.levels.lift;
   let inOil = false;
   /** Пауза між підказками «бракує мішків / розпилювача». */
   let hintCd = 0;
@@ -187,7 +244,7 @@ function start(): void {
   let lampWarned = false;
   let sight = Infinity;
   let whaleHinted = false;
-  let modal: 'log' | 'faint' | 'win' | null = null;
+  let modal: 'log' | 'settings' | 'faint' | 'win' | null = null;
   let adPlaying = false;
   let resetArmed = false;
   let resetting = false;
@@ -200,21 +257,28 @@ function start(): void {
 
   trash.markGone(RS.gone);
   bands = trash.cleanliness();
+  // Світ оживає вже тоді, коли сміття зрушили з дна (а не лише коли здали)
+  trash.onClean = () => (progressDirty = true);
   RS.rescued.forEach((r, i) => r && nets.setRescued(i));
-  // Врятовані тварини з усіх морів пливуть разом із човном
-  for (const id of REGION_IDS) {
-    S.regions[id]?.rescued.forEach((r, i) => {
-      if (!r) return;
-      const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
-      const a = REGIONS[id].nets[i].animal;
-      if (a === 'turtle') helpers.addTurtle(p);
-      else if (a === 'dolphin') helpers.addDolphin(p);
-    });
-  }
+  // Врятовані тварини лишаються в тому морі, де їх урятували
+  RS.rescued.forEach((r, i) => {
+    if (!r) return;
+    const p = base.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 0.5, (Math.random() - 0.5) * 6));
+    const a = NETS[i].animal;
+    if (a === 'turtle') helpers.addTurtle(p);
+    else if (a === 'seal') helpers.addSeal(p);
+    else if (a === 'dolphin') helpers.addDolphin(p);
+  });
   diver.place(0, ANCHORS[RS.anchor].z + 2.5);
-  helpers.setCleaners(S.cleaners, diver.pos);
+  helpers.setCleaners(RS.cleaners, diver.pos);
   audio.setMuted(S.muted);
+  audio.setVolumes(S.music, S.sfx);
   hud.setMuted(S.muted);
+  hud.onSetting = (k, v) => {
+    S[k] = v;
+    if (k !== 'sens') audio.setVolumes(S.music, S.sfx);
+    markDirty();
+  };
 
   const cargoUsed = () => cargo.reduce((s, it) => s + it.slots, 0);
   const zoneName = (b: number) => L.zones[REGION.id][b];
@@ -241,18 +305,13 @@ function start(): void {
     const u = REGIONS[id].unlock;
     return OPEN_ALL_SEAS || !u || !!S.regions[id] || regionClean(u.region) >= u.clean;
   }
-  /** Де шукати сітку з твариною: спершу в цьому морі, потім в інших. null — усіх уже врятовано. */
+  /** У якій зоні цього моря сітка з твариною. null — усіх уже врятовано (тварини в кожному морі свої). */
   function netWhere(a: Animal): string | null {
-    for (const id of [REGION.id, ...REGION_IDS.filter((r) => r !== REGION.id)]) {
-      const r = REGIONS[id];
-      const i = r.nets.findIndex((n, k) => n.animal === a && !S.regions[id]?.rescued[k]);
-      if (i < 0) continue;
-      const zone = L.zones[id][Math.min(BAND_COUNT - 1, Math.floor(r.nets[i].z / (r.maxZ / BAND_COUNT)))];
-      return id === REGION.id ? zone : `${L.regions[id]}: ${zone}`;
-    }
-    return null;
+    const i = NETS.findIndex((n, k) => n.animal === a && !RS.rescued[k]);
+    if (i < 0) return null;
+    return L.zones[REGION.id][Math.min(BAND_COUNT - 1, Math.floor(NETS[i].z / (REGION.maxZ / BAND_COUNT)))];
   }
-  /** Перепливти в інше море: зберегти прогрес і перезапустити гру в новому регіоні. */
+  /** Перепливти в інше море: зберегти прогрес і зібрати світ нового регіону (сторінка не перезавантажується). */
   function travel(id: RegionId): void {
     if (id === REGION.id || !regionOpen(id) || modal) return audio.play('deny');
     deliverCargo();
@@ -261,13 +320,24 @@ function start(): void {
     regionSave(S, id);
     save();
     resetting = true; // далі нічого не пишемо — регіон уже інший
-    modal = 'win'; // ставимо гру на паузу до перезавантаження
+    modal = 'win'; // ставимо гру на паузу до перебудови
     hud.showShop(false);
-    hud.setFade(1);
     audio.play('buy');
-    void platform.midgame('travel').finally(() => {
+    showLoading(true);
+    // Екран завантаження має встигнути проявитись (0.4 с) і намалюватись, перш ніж збірка світу займе потік
+    const shown = new Promise((r) => setTimeout(r, 450));
+    void Promise.all([platform.midgame('travel').catch(() => undefined), shown]).then(() => {
       telemetry.flush();
-      location.reload();
+      platform.loadingStart();
+      requestAnimationFrame(() =>
+        setTimeout(() => {
+          try {
+            rebuild();
+          } catch (e) {
+            bootFailed(e, 'travel_fail');
+          }
+        }),
+      );
     });
   }
 
@@ -287,8 +357,8 @@ function start(): void {
   hud.shopCards = (tab: ShopTab): Card[] => {
     if (tab === 'gear') {
       // Спорядження, яке ще не відкрилось (гідрокостюм до холодного моря), не показуємо
-      return UPGRADES.filter((u) => S.levels[u.id] > 0 || gearCap(u, gearTier()) > 0).map((u): Card => {
-        const lvl = S.levels[u.id];
+      return UPGRADES.filter((u) => RS.levels[u.id] > 0 || gearCap(u, gearTier()) > 0).map((u): Card => {
+        const lvl = RS.levels[u.id];
         const cap = Math.max(lvl, gearCap(u, gearTier()));
         const max = lvl >= cap;
         const [name, desc] = L.upgrades[u.id];
@@ -302,20 +372,21 @@ function start(): void {
       });
     }
     if (tab === 'helpers') {
-      const turtles = REGION_IDS.reduce((n, id) => n + REGIONS[id].nets.filter((t) => t.animal === 'turtle').length, 0);
+      const turtles = NETS.filter((t) => t.animal === 'turtle').length;
+      const seals = NETS.filter((t) => t.animal === 'seal').length;
       const cleanerOk = foundAnywhere('cleaner');
-      const cMax = S.cleaners >= CLEANERS.max;
+      const cMax = RS.cleaners >= CLEANERS.max;
       const netZone = (a: Animal) => netWhere(a) ?? '';
-      return [
+      const cards: Card[] = [
         {
-          title: `${S.cleaners}/${CLEANERS.max}`,
+          title: `${RS.cleaners}/${CLEANERS.max}`,
           icon: 'cleaner',
           desc: L.species.cleaner[0],
           ...(!cleanerOk
             ? { act: 'cleaner', price: L.cleanerLocked, state: 'locked' }
             : cMax
               ? { act: 'cleaner', price: L.max, state: 'done' }
-              : priced('cleaner', cleanerCost(S.cleaners))),
+              : priced('cleaner', cleanerCost(RS.cleaners))),
         },
         {
           act: 'turtle',
@@ -334,6 +405,17 @@ function start(): void {
           state: helpers.hasDolphin ? 'done' : 'locked',
         },
       ];
+      // Тюлені — лише в морях, де є їхні сітки
+      if (seals)
+        cards.splice(2, 0, {
+          act: 'seal',
+          title: `${helpers.sealCount}/${seals}`,
+          icon: 'sp-seal',
+          desc: L.sealDesc,
+          price: helpers.sealCount >= seals || !netWhere('seal') ? L.max : fmt(L.netLocked, { zone: netZone('seal') }),
+          state: helpers.sealCount > 0 ? 'done' : 'locked',
+        });
+      return cards;
     }
     if (tab === 'map') {
       return REGION_IDS.map((id): Card => {
@@ -362,27 +444,27 @@ function start(): void {
 
   function buyUpgrade(id: UpgradeId, free = false): void {
     const def = UPGRADES.find((u) => u.id === id)!;
-    const cost = free ? 0 : upgradeCost(def, S.levels[id]);
-    if (S.levels[id] >= gearCap(def, gearTier()) || S.coins < cost) return audio.play('deny');
+    const cost = free ? 0 : upgradeCost(def, RS.levels[id]);
+    if (RS.levels[id] >= gearCap(def, gearTier()) || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
-    S.levels[id]++;
-    stats = statsFor(S.levels);
+    RS.levels[id]++;
+    stats = statsFor(RS.levels);
     oxygen = stats.oxygen;
     battery = stats.lamp;
-    bags = S.levels.lift;
+    bags = RS.levels.lift;
     audio.play('buy');
-    telemetry.track('buy', { item: id, lvl: S.levels[id], cost, ad: free });
+    telemetry.track('buy', { item: id, lvl: RS.levels[id], cost, ad: free });
     markDirty();
   }
 
   function buyCleaner(free = false): void {
-    const cost = free ? 0 : cleanerCost(S.cleaners);
-    if (!foundAnywhere('cleaner') || S.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
+    const cost = free ? 0 : cleanerCost(RS.cleaners);
+    if (!foundAnywhere('cleaner') || RS.cleaners >= CLEANERS.max || S.coins < cost) return audio.play('deny');
     S.coins -= cost;
-    S.cleaners++;
-    helpers.setCleaners(S.cleaners, diver.pos);
+    RS.cleaners++;
+    helpers.setCleaners(RS.cleaners, diver.pos);
     audio.play('buy');
-    telemetry.track('buy', { item: 'cleaner', lvl: S.cleaners, cost, ad: free });
+    telemetry.track('buy', { item: 'cleaner', lvl: RS.cleaners, cost, ad: free });
     markDirty();
   }
 
@@ -454,6 +536,7 @@ function start(): void {
   }
   function closeModal(): void {
     if (modal === 'log') hud.showLog(false);
+    else if (modal === 'settings') hud.showSettings(false);
     else hud.showDialog(false);
     modal = null;
   }
@@ -469,6 +552,12 @@ function start(): void {
     else if (act === 'log') {
       if (modal === 'log') closeModal();
       else if (!modal) openLog();
+    } else if (act === 'settings') {
+      if (modal === 'settings') closeModal();
+      else if (!modal) {
+        modal = 'settings';
+        hud.showSettings(true, { music: S.music, sfx: S.sfx, sens: S.sens }, isTouch, keyName);
+      }
     } else if (act === 'close') closeModal();
     else if (act === 'mute') toggleMute();
     else if (act === 'tow') tryTow();
@@ -528,9 +617,9 @@ function start(): void {
       hud.onAction('log');
     } else if (e.code === 'KeyE' || e.code === 'KeyF') grabNearest();
     else if (e.code === 'KeyM') toggleMute();
-    else if (e.code === 'Escape' && modal === 'log') closeModal();
-  });
-  addEventListener('pointerdown', () => audio.unlock());
+    else if (e.code === 'Escape' && (modal === 'log' || modal === 'settings')) closeModal();
+  }, on);
+  addEventListener('pointerdown', () => audio.unlock(), on);
 
   platform.onAdPause((p) => {
     adPlaying = p;
@@ -566,11 +655,11 @@ function start(): void {
     if (S.tutorial < 2) S.tutorial = 2;
   }
 
-  function discover(sp: SpeciesDef): void {
+  function discover(sp: SpeciesDef, from?: THREE.Vector3): void {
     if (species.has(sp.id)) return;
     species.add(sp.id);
     telemetry.track('species', { id: sp.id });
-    life.reveal(sp.id, diver.pos);
+    life.reveal(sp.id, diver.pos, from);
     const bonus = speciesBonus(sp.band);
     S.coins += bonus;
     hud.toast(fmt(L.newSpecies, { name: L.species[sp.id][0], n: bonus }), 3.2, 'good');
@@ -604,8 +693,6 @@ function start(): void {
       }
     });
     if (bloom) {
-      fx.wave(diver.pos);
-      world.flash();
       bubbles.emit(diver.pos, 26, 1.4, 1.3);
       audio.play('bloom');
     }
@@ -651,8 +738,11 @@ function start(): void {
     } else if (animal === 'dolphin') {
       helpers.addDolphin(p);
       hud.toast(L.rescuedDolphin, 4, 'good');
-    } else if (animal === 'seal') hud.toast(L.rescuedSeal, 4, 'good');
-    discover(SPECIES.find((s) => s.id === animal)!);
+    } else if (animal === 'seal') {
+      helpers.addSeal(p);
+      hud.toast(L.rescuedSeal, 4, 'good');
+    }
+    discover(SPECIES.find((s) => s.id === animal)!, animal === 'whale' ? p : undefined); // кит без помічника — пливе далі просто з сітки
     audio.play('rescue');
     platform.happytime();
     save();
@@ -682,6 +772,7 @@ function start(): void {
   const CAM_FOLLOW = isTouch ? 24 : 14;
   let camYaw = 0; // куди повернув гравець
   let camYawShown = 0; // плавно доганяє camYaw
+  let camAutoHold = 0; // гравець сам крутив камеру — стільки секунд не повертаємо її за водолазом
   let camPitch = 0.72;
   let camPitchShown = 0.72; // плавно доганяє camPitch
   let camDist = 9;
@@ -755,15 +846,15 @@ function start(): void {
     trash.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
     bubbles.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
     fx.setViewport(view.h * renderer.getPixelRatio(), camera.fov);
-    hud.refreshShop(); // скільки карток магазину влазить у ряд
+    hud.refreshShop(true); // скільки карток магазину влазить у ряд
   }
-  addEventListener('resize', resize);
+  addEventListener('resize', resize, on);
   resize();
 
   addEventListener('visibilitychange', () => {
     if (document.hidden) save();
-  });
-  addEventListener('pagehide', () => save());
+  }, on);
+  addEventListener('pagehide', () => save(), on);
 
   /** Ціна першого рівня автосітки за монети. */
   const AUTONET_COST = upgradeCost(UPGRADES.find((u) => u.id === 'magnet')!, 0);
@@ -774,7 +865,7 @@ function start(): void {
   let looked = 0;
   let deliveries = 0;
   let tows = 0;
-  const coach = new Coach(hud.coachEl, S.tips);
+  const coach = new Coach(hud.coachEl, S.tips, ctl.signal);
   coach.onDone = (id) => {
     telemetry.track('tut', { step: id });
     S.tips = [...coach.done];
@@ -792,13 +883,13 @@ function start(): void {
     oxygen: () => oxygen / stats.oxygen,
     coins: () => S.coins,
     cheapest: () =>
-      Math.min(...UPGRADES.filter((u) => S.levels[u.id] < gearCap(u, gearTier())).map((u) => upgradeCost(u, S.levels[u.id]))),
-    bought: () => Object.values(S.levels).reduce((a, b) => a + b, 0) + S.cleaners,
+      Math.min(...UPGRADES.filter((u) => RS.levels[u.id] < gearCap(u, gearTier())).map((u) => upgradeCost(u, RS.levels[u.id]))),
+    bought: () => Object.values(RS.levels).reduce((a, b) => a + b, 0) + RS.cleaners,
     atBase: () => atBase,
     tab: () => hud.tab,
-    autonet: () => (S.levels.magnet > 0 ? null : AUTONET_COST),
+    autonet: () => (RS.levels.magnet > 0 ? null : AUTONET_COST),
     cleanersBack: () => foundAnywhere('cleaner'),
-    cleaners: () => S.cleaners,
+    cleaners: () => RS.cleaners,
     region: REGION.id,
     anchors: ANCHORS.length,
     anchorReady: (i) => i === RS.anchorsOwned + 1 && bands[ANCHORS[i].needBand] >= ANCHORS[i].needClean,
@@ -910,7 +1001,7 @@ function start(): void {
   }
 
   function inReach(it: TrashItem): boolean {
-    if (it.special) return salvage.near(it, diver.pos, S.levels.sprayer);
+    if (it.special) return salvage.near(it, diver.pos, RS.levels.sprayer);
     return (
       Math.hypot(it.pos.x - diver.pos.x, it.pos.z - diver.pos.z) <= HAND.reach &&
       Math.abs(it.pos.y - diver.pos.y) <= HAND.vertical
@@ -975,6 +1066,7 @@ function start(): void {
   // ---------- цикл ----------
   let T = 0;
   let atBase = true;
+  const headPt = new THREE.Vector3();
   let fadeIn = 0;
   let fpsFrames = 0;
   let fpsTime = 0;
@@ -1000,9 +1092,9 @@ function start(): void {
     const yaw0 = camYaw;
     const pitch0 = camPitch;
     const look = input.takeLook();
-    if (look.x) camYaw = wrapAngle(camYaw - look.x * (isTouch ? 8 / view.w : 0.005));
+    if (look.x) camYaw = wrapAngle(camYaw - look.x * S.sens * (isTouch ? 8 / view.w : 0.003));
     // Мишку вперед — дивимось вище, аж до поверхні води; на себе — згори на дно
-    if (look.y) camPitch = clamp(camPitch + look.y * (isTouch ? 3 / view.h : 0.004), CAM_PITCH_MIN, CAM_PITCH_MAX);
+    if (look.y) camPitch = clamp(camPitch + look.y * S.sens * (isTouch ? 3 / view.h : 0.0024), CAM_PITCH_MIN, CAM_PITCH_MAX);
     const turn = input.turn;
     if (turn && !paused) camYaw = wrapAngle(camYaw - turn * dt * 2);
     looked += Math.abs(wrapAngle(camYaw - yaw0)) + Math.abs(camPitch - pitch0);
@@ -1018,6 +1110,17 @@ function start(): void {
     // У нафтовій плямі пливемо повільніше
     const swim = stats.speed * (inOil ? SALVAGE.oilSlow : 1);
     diver.update(dt, worldMove(iv), swim, magnet, autoTarget, towing ? DOLPHIN.towSpeed : swim, towing);
+    // ПК без захопленого курсора (біля кошика з магазином, після Esc) мишка камерою не крутить —
+    // тоді камера сама плавно розвертається туди, куди пливе водолаз. Назад (S) не розвертаємо,
+    // убік (A/D) — повертаємо поступово, як кермом. Крутить сам (права кнопка, Q/R) — не заважаємо.
+    camAutoHold = look.x || turn ? 1.5 : Math.max(0, camAutoHold - dt);
+    if (!isTouch && !input.locked && !paused && camAutoHold === 0) {
+      const sp = Math.hypot(diver.vel.x, diver.vel.z);
+      if (sp > 0.3) {
+        const off = Math.sin(wrapAngle(Math.atan2(diver.vel.x, diver.vel.z) - camYaw));
+        camYaw = wrapAngle(camYaw + off * Math.min(1, sp / swim) * 1.2 * dt);
+      }
+    }
     // Крізь станцію не пропливаємо
     const scz = ANCHORS[RS.anchor].z;
     const sod = Math.hypot(diver.pos.x, diver.pos.z - scz);
@@ -1035,8 +1138,11 @@ function start(): void {
     atBase = Math.hypot(diver.pos.x - base.x, diver.pos.z - base.z) < WORLD.baseRadius;
     if (wasBase && !atBase && !paused) telemetry.track('dive');
     if (towing && atBase) helpers.endTow();
+    audio.setTow(helpers.towing && !paused);
     const live = !paused && faint <= 0;
     if (live && (iv.x || iv.y)) swum += Math.hypot(diver.pos.x - px, diver.pos.z - pz);
+    // Тихі гребки, коли водолаз пливе сам (клавішами чи до цілі), а не тягне дельфін
+    audio.swimming(dt, live && !towing && Math.hypot(diver.vel.x, diver.vel.z) > 0.6);
 
     // Рука і автосітка водолаза
     if (goTo && live && inReach(goTo)) {
@@ -1068,7 +1174,7 @@ function start(): void {
 
     const used = cargoUsed();
     const full = used >= stats.cargo;
-    diver.setBag(S.levels.cargo, used / stats.cargo);
+    diver.setBag(RS.levels.cargo, used / stats.cargo);
     if (full && !fullWarned && !atBase && live) {
       fullWarned = true;
       hud.toast(L.bagFull, 2.5);
@@ -1082,7 +1188,7 @@ function start(): void {
     }
 
     // Важке сміття й нафта: мішки чіпляються й розпилювач працює самі, коли водолаз поруч
-    const sv = salvage.update(dt, diver.pos, { live, bags, lift: S.levels.lift, spray: S.levels.sprayer });
+    const sv = salvage.update(dt, diver.pos, { live, bags, lift: RS.levels.lift, spray: RS.levels.sprayer });
     if (nr.cutting >= 0) hud.setAction(L.cutting, nr.progress);
     else if (sv.action) hud.setAction(sv.action === 'attach' ? L.attaching : L.spraying, sv.progress);
     else hud.setAction(null);
@@ -1126,11 +1232,11 @@ function start(): void {
       if (oxygen < stats.oxygen && Math.random() < dt * 25) bubbles.emit(world.vent, 1, 0.4, 1.2);
       oxygen = Math.min(stats.oxygen, oxygen + dt * stats.oxygen * 0.8);
       lowWarned = false;
-      bags = S.levels.lift;
+      bags = RS.levels.lift;
       deliverCargo();
     } else if (live) {
       // На дельфіні кисень так само тратиться — просто до кошика він довозить швидше
-      oxygen -= dt * oxygenDrain(depth, S.levels.suit, S.levels.deep);
+      oxygen -= dt * oxygenDrain(depth, RS.levels.suit, RS.levels.deep);
       if (oxygen < stats.oxygen * 0.25 && !lowWarned) {
         lowWarned = true;
         hud.toast(L.lowO2, 2.2, 'warn');
@@ -1221,9 +1327,14 @@ function start(): void {
     world.update(dt, camera, c, depth, dark);
     fx.update(dt, (scene.fog as THREE.FogExp2).density);
     placeCamera(dt);
+    world.fadeBoat(dt, camera.position, diver.pos);
     lamp?.update(dt, { head: mouth.copy(diver.pos).setY(diver.pos.y + 0.35), yaw: camYawShown, vel: diver.vel, dark, on: lampLit, charge: battery / stats.lamp, range: stats.lampRange });
     // Відеокарті — лише видимі екземпляри; далі за ~2.4/густину туман ховає все
-    cullInstances(camera, Math.min(camera.far, 2.4 / (scene.fog as THREE.FogExp2).density));
+    const fogFar = Math.min(camera.far, 2.4 / (scene.fog as THREE.FogExp2).density);
+    cullInstances(camera, fogFar);
+    // Маяк станції рахується в кожному пікселі всього, що освітлене. Його куля дії поза кадром — вимикаємо
+    // (з запасом, щоб не перемикати щокадру на межі); обидва варіанти шейдерів уже скомпільовано (див. warmUp)
+    if (beaconGate) world.beacon.visible = lightInView(world.beacon, camera.position, fogFar, world.beacon.visible ? 4 : 1);
     updateArrow(dt, full);
 
     hud.showShop(atBase && live);
@@ -1234,8 +1345,14 @@ function start(): void {
     else input.relock();
     input.setLockHint(!isTouch && input.lockAvailable && live && !atBase && !input.locked && !input.relocking ? L.clickToLook : null);
     hud.setOxygen(oxygen / stats.oxygen);
+    // Кисень і над головою водолаза; біля кошика з повним балоном він не потрібен
+    const o2 = oxygen / stats.oxygen;
+    camera.updateMatrixWorld();
+    headPt.copy(diver.pos).setY(diver.pos.y + 0.7).project(camera);
+    const headOn = live && (!atBase || o2 < 0.995) && headPt.z < 1 && Math.abs(headPt.x) < 1 && Math.abs(headPt.y) < 1;
+    hud.setOxygenHead(o2, headOn ? { x: ((headPt.x + 1) / 2) * view.w, y: ((1 - headPt.y) / 2) * view.h - 6 } : null);
     hud.setStats(S.coins, used, stats.cargo, fmt(L.depth, { n: depth }));
-    hud.setLift(salvage.any ? bags : null, S.levels.lift);
+    hud.setLift(salvage.any ? bags : null, RS.levels.lift);
     hud.setLamp(lamp ? battery / stats.lamp : null);
     const band = bandOf(diver.pos.z);
     hud.setZone(fmt(L.zoneClean, { zone: zoneName(band), pct: Math.round(bands[band] * 100) }), bands[band]);
@@ -1292,8 +1409,10 @@ function start(): void {
   // Середній FPS міряємо за ~1.5 с. Нижче 50 — зменшуємо pixelRatio на крок. Якщо легше не стало (впираємось
   // не в пікселі, а в процесор чи ліміт екрана), повертаємо як було й нижче не йдемо. Після 20 с плавної гри
   // пробуємо крок угору (сцени бувають легші); почало гальмувати — повертаємо й вище не пробуємо.
-  const PR_MIN = Math.min(PR_MAX, isTouch ? 0.7 : 0.8);
+  // Телефон: різкість важливіша за 60 FPS — роздільність не знижуємо (на 0.7 картинка помітно пікселізується)
+  const PR_MIN = isTouch ? PR_MAX : Math.min(PR_MAX, 0.8);
   let prFloor = PR_MIN;
+  let prFloorAt = 0; // коли підняли «підлогу»: через 30 с знову дозволяємо знижувати (сцена могла змінитись — каміння, туторіал)
   let prCeil = PR_MAX;
   let perfT = 0;
   let perfN = 0;
@@ -1321,11 +1440,13 @@ function start(): void {
     const fps = perfN / perfT;
     perfT = perfN = 0;
     const pr = renderer.getPixelRatio();
+    if (prFloor > PR_MIN && performance.now() - prFloorAt > 30000) prFloor = PR_MIN;
     if (tried) {
       const t = tried;
       tried = null;
       if (pr < t.from && fps < t.fps * 1.08) {
         prFloor = t.from;
+        prFloorAt = performance.now();
         return setPixelRatio(t.from);
       }
       if (pr > t.from && fps < 50) {
@@ -1347,9 +1468,33 @@ function start(): void {
     } else smoothFor = 0;
   }
 
-  // Шейдери всіх матеріалів — одразу, ще під заставкою: інакше те, що на старті поза кадром (див. cull.ts),
-  // компілювалось би посеред гри, коли вперше потрапить у кадр, — помітний ривок
-  renderer.compile(scene, camera);
+  // Прогрів, ще під заставкою: один кадр, де видно все — усі екземпляри, сховані об'єкти (дельфін, сітки, хвилі),
+  // те, що з'являється лише посеред гри (мішки підйому), — без відсікання камерою. Так відеокарта заздалегідь
+  // компілює всі шейдери й отримує всі буфери. Інакше це ставалось посеред гри, коли щось уперше потрапляло
+  // в кадр (здебільшого під час повороту камери), — ривок на десятки-сотні мс, на телефоні — до 30 FPS.
+  // Друге коло — без маяка станції: варіант шейдерів для beaconGate компілюється у фоні.
+  let beaconGate = false;
+  function warmUp(): void {
+    for (const o of warmups) scene.add(o);
+    const saved: [THREE.Object3D, boolean, boolean][] = [];
+    scene.traverse((o) => {
+      if ((o as THREE.Light).isLight) return;
+      saved.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    uncullAll();
+    renderer.render(scene, camera);
+    world.beacon.visible = false;
+    const ready = renderer.compileAsync(scene, camera);
+    world.beacon.visible = true;
+    for (const [o, v, f] of saved) {
+      o.visible = v;
+      o.frustumCulled = f;
+    }
+    for (const o of warmups) scene.remove(o);
+    ready.then(() => (beaconGate = true)).catch(() => {});
+  }
 
   const clock = new THREE.Timer();
   let first = true;
@@ -1359,11 +1504,17 @@ function start(): void {
     const dt = Math.min(raw, 0.05);
     adaptResolution(raw);
     frame(dt);
+    if (first) {
+      warmUp();
+      cullInstances(camera, Math.min(camera.far, 2.4 / (scene.fog as THREE.FogExp2).density));
+    }
     renderer.render(scene, camera);
     if (first) {
       first = false;
       platform.loadingStop();
-      telemetry.track('ready', { ms: Math.round(performance.now()), pr: renderer.getPixelRatio() });
+      showLoading(false);
+      if (travelled) telemetry.track('travel_ready', { ms: Math.round(performance.now() - travelAt) });
+      else telemetry.track('ready', { ms: Math.round(performance.now()), pr: renderer.getPixelRatio() });
     }
     fpsFrames++;
     fpsTime += dt;
@@ -1374,6 +1525,16 @@ function start(): void {
       fpsTime = 0;
     }
   });
+
+  stopGame = () => {
+    renderer.setAnimationLoop(null);
+    ctl.abort();
+    audio.setTow(false);
+    disposeScene(scene);
+    renderer.renderLists.dispose();
+    // HUD, джойстик, приціл — усе, крім полотна WebGL, яке лишається для нового моря
+    for (const el of [...app.children]) if (el !== renderer.domElement) el.remove();
+  };
 
   // Доступ із консолі для налагодження (лише в dev)
   if (import.meta.env.DEV) {
@@ -1411,6 +1572,35 @@ function start(): void {
         tick(n = 60, dt = 1 / 60) {
           for (let i = 0; i < n; i++) frame(dt);
           renderer.render(scene, camera);
+        },
+        // Для запису трейлера (scripts/trailer): покадрово, без rAF, з власною камерою
+        renderer,
+        scene,
+        camera,
+        step: (dt: number) => frame(dt),
+        render: () => renderer.render(scene, camera),
+        stopLoop: () => renderer.setAnimationLoop(null),
+        get pitch() {
+          return camPitch;
+        },
+        set pitch(v: number) {
+          camPitch = v;
+        },
+        get dist() {
+          return camDist;
+        },
+        set dist(v: number) {
+          camDist = v;
+        },
+        snapCamera: () => placeCamera(-1),
+        /** Більше не писати збереження (трейлер підміняє його своїм і потім повертає справжнє). */
+        freezeSave: () => (resetting = true),
+        rebuild,
+        rescue,
+        RS,
+        /** Поставити ціль, як після кліку по сміттю (водолаз пливе й підбирає). */
+        setGoTo(it: TrashItem | null) {
+          goTo = it;
         },
         teleport(x: number, z: number) {
           diver.place(x, z);

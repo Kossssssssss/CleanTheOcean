@@ -25,9 +25,13 @@ export interface TrashItem {
   band: number;
   value: number;
   slots: number;
+  /** Велике сміття: риби-прибиральники його не носять. */
+  big: boolean;
   state: TrashState;
   /** Чи зайняв цей предмет місце в мішку водолаза заздалегідь. */
   reserved: boolean;
+  /** Зрушений з дна (летить, у мішку, у помічника, спливає чи зданий) — уже рахується в чистоті поясу. */
+  taken: boolean;
   /** Дрейфує в товщі води: амплітуди x/z, швидкість, фаза. */
   drift: [number, number, number, number] | null;
   base: THREE.Quaternion;
@@ -81,11 +85,13 @@ export class TrashField {
   readonly items: TrashItem[] = [];
   /** Предмет зрушив зі свого місця (підібрали, підхопив помічник, почав спливати). */
   onLeave: (it: TrashItem) => void = () => {};
+  /** Змінилась чистота якогось поясу (предмет зрушили з дна або повернули на дно). */
+  onClean: () => void = () => {};
   /** Місця мішка, зайняті предметами, що вже летять/пливуть до водолаза. */
   reserved = 0;
   private readonly meshes: THREE.InstancedMesh[] = [];
   private readonly bandTotal = new Array<number>(BAND_COUNT).fill(0);
-  private readonly bandGone = new Array<number>(BAND_COUNT).fill(0);
+  private readonly bandTaken = new Array<number>(BAND_COUNT).fill(0);
   private readonly dummy = new THREE.Object3D();
   private readonly alive: Float32Array;
   private readonly glintPos: Float32Array;
@@ -196,8 +202,10 @@ export class TrashField {
       band,
       value: trashValue(k.value, z),
       slots: k.slots,
+      big: !!k.big,
       state: 'idle',
       reserved: false,
+      taken: false,
       drift,
       special: k.special ?? null,
       bags: k.bags ?? 0,
@@ -238,6 +246,7 @@ export class TrashField {
         if (dx * dx + dz * dz < r2 && Math.abs(diver.y - it.pos.y) < 4) {
           it.state = 'flying';
           this.reserve(it);
+          this.take(it);
           this.setGlint(it, false);
           free -= it.slots;
           this.onLeave(it);
@@ -267,12 +276,13 @@ export class TrashField {
     aroundR = Infinity,
     band = -1,
     withSpecial = false,
+    smallOnly = false,
   ): TrashItem | null {
     let best: TrashItem | null = null;
     let bestD = maxDist * maxDist;
     const a2 = aroundR * aroundR;
     for (const it of this.items) {
-      if (it.state !== 'idle' || it.slots > maxSlots || (it.special && !withSpecial)) continue;
+      if (it.state !== 'idle' || it.slots > maxSlots || (it.special && !withSpecial) || (smallOnly && it.big)) continue;
       if (band >= 0 && it.band !== band) continue;
       if (around) {
         const ax = it.pos.x - around.x;
@@ -325,6 +335,7 @@ export class TrashField {
     if (it.state !== 'idle') return false;
     it.state = 'flying';
     this.reserve(it);
+    this.take(it);
     this.setGlint(it, false);
     this.onLeave(it);
     return true;
@@ -358,6 +369,7 @@ export class TrashField {
   /** Важке сміття почало спливати (рухає його salvage.ts через pose()). */
   startLift(it: TrashItem): void {
     it.state = 'lifting';
+    this.take(it);
     this.setGlint(it, false);
     this.onLeave(it);
   }
@@ -377,6 +389,7 @@ export class TrashField {
   tow(it: TrashItem, p: THREE.Vector3): void {
     this.onLeave(it);
     it.state = 'towed';
+    this.take(it);
     this.moveTowed(it, p);
   }
 
@@ -388,6 +401,7 @@ export class TrashField {
   /** Повернути предмет на дно (втрачений улов, скасоване завдання помічника). */
   release(it: TrashItem): void {
     this.unreserve(it);
+    this.untake(it);
     it.state = 'idle';
     it.pos.copy(it.home);
     this.write(it, 1);
@@ -417,7 +431,7 @@ export class TrashField {
     if (it.state === 'gone') return;
     this.unreserve(it);
     it.state = 'gone';
-    this.bandGone[it.band] += it.clean;
+    this.take(it);
     this.write(it, 0);
     this.setGlint(it, false);
   }
@@ -436,13 +450,27 @@ export class TrashField {
     return out;
   }
 
-  /** Чистота кожного поясу 0..1. */
+  /** Чистота кожного поясу 0..1: рахується все, що вже зрушили з дна, а не лише здане. */
   cleanliness(): number[] {
-    return this.bandTotal.map((t, i) => (t ? this.bandGone[i] / t : 1));
+    return this.bandTotal.map((t, i) => (t ? this.bandTaken[i] / t : 1));
   }
 
   remaining(band: number): number {
-    return this.bandTotal[band] - this.bandGone[band];
+    return this.bandTotal[band] - this.bandTaken[band];
+  }
+
+  private take(it: TrashItem): void {
+    if (it.taken) return;
+    it.taken = true;
+    this.bandTaken[it.band] += it.clean;
+    this.onClean();
+  }
+
+  private untake(it: TrashItem): void {
+    if (!it.taken) return;
+    it.taken = false;
+    this.bandTaken[it.band] -= it.clean;
+    this.onClean();
   }
 
   private reserve(it: TrashItem): void {

@@ -63,8 +63,30 @@ export function gearCap(def: UpgradeDef, tier: number): number {
   return def.costs.slice(0, tier + 1).reduce((n, c) => n + c.length, 0);
 }
 
+/**
+ * У кожному морі спорядження й риби-прибиральники купуються з нуля, тож базові ціни (ланцюг `costs`) перераховуються
+ * під дохід моря: ціна = mul · базова^curve. curve < 1 стискає ланцюг — перші рівні не копійчані, останні не захмарні.
+ * Бухта: mul 1, curve 1 — базові ціни як є. Перевірка — `node scripts/balance.ts`.
+ */
+export const GEAR_PRICE: Record<RegionId, { mul: number; curve: number }> = {
+  bay: { mul: 1, curve: 1 },
+  reef: { mul: 2.8, curve: 0.75 },
+  kelp: { mul: 6.4, curve: 0.6 },
+  harbor: { mul: 12.5, curve: 0.5 },
+  trench: { mul: 11.2, curve: 0.45 },
+};
+
+/** Ціна в поточному морі, округлена до гарного числа. */
+export function seaPrice(base: number): number {
+  const { mul, curve } = GEAR_PRICE[REGION.id];
+  const v = mul * Math.pow(base, curve);
+  const step = v < 100 ? 1 : v < 1000 ? 5 : 10;
+  return Math.round(v / step) * step;
+}
+
 export function upgradeCost(def: UpgradeDef, level: number): number {
-  return def.costs.flat()[level] ?? Infinity;
+  const base = def.costs.flat()[level];
+  return base === undefined ? Infinity : seaPrice(base);
 }
 
 export type Levels = Record<UpgradeId, number>;
@@ -116,7 +138,10 @@ export const sprayStats = (level: number) => ({ range: 2.5 + 0.5 * level, rate: 
 // ---------- сміття ----------
 
 export interface TrashStats {
+  /** Місць у мішку: усе звичайне сміття — 1, щоб гравець не рахував; важке й нафта в мішок не йдуть — 0. */
   slots: number;
+  /** Велике (шина, ящик, бочка, краболовка): риби-прибиральники його не носять. */
+  big?: boolean;
   value: number;
   /** Імовірність, що предмет дрейфує в товщі води, а не лежить на дні. */
   float: number;
@@ -140,14 +165,14 @@ export const TRASH_STATS: Record<string, TrashStats> = {
   trash_can: { slots: 1, value: 1, float: 0.1 },
   trash_bag: { slots: 1, value: 2, float: 0.7 },
   trash_rings: { slots: 1, value: 2, float: 0.8 },
-  trash_tire: { slots: 2, value: 4, float: 0 },
-  trash_barrel: { slots: 3, value: 7, float: 0 },
+  trash_tire: { slots: 1, value: 4, float: 0, big: true },
+  trash_barrel: { slots: 1, value: 7, float: 0, big: true },
   trash_flipflop: { slots: 1, value: 1, float: 0.6 },
   trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
   trash_line: { slots: 1, value: 2, float: 0.5 },
   trash_buoy: { slots: 1, value: 2, float: 0.9 },
-  trash_crate: { slots: 2, value: 4, float: 0 },
-  trash_trap: { slots: 2, value: 5, float: 0 },
+  trash_crate: { slots: 1, value: 4, float: 0, big: true },
+  trash_trap: { slots: 1, value: 5, float: 0, big: true },
   trash_lightstick: { slots: 1, value: 2, float: 0.3 },
   heavy_car: { slots: 0, value: 10, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
   heavy_container: { slots: 0, value: 14, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
@@ -168,8 +193,10 @@ export const AD_UPGRADE = { cooldown: 120 };
 
 const CLEANER_COSTS = [20, 30, 42, 56, 72, 90];
 export const CLEANERS = { max: CLEANER_COSTS.length, seekRadius: 8, speed: 7.5 };
-export const cleanerCost = (owned: number) => CLEANER_COSTS[owned] ?? Infinity;
+export const cleanerCost = (owned: number) => (owned < CLEANER_COSTS.length ? seaPrice(CLEANER_COSTS[owned]) : Infinity);
 export const TURTLE = { speed: 3.4, range: 40 };
+/** Тюлень возить сміття, як черепаха, але швидший і плаває далі. */
+export const SEAL = { speed: 5, range: 60 };
 export const DOLPHIN = { towSpeed: 14, cooldown: 30 };
 
 // ---------- якорі човна ----------
@@ -184,7 +211,7 @@ export interface AnchorDef {
 
 // ---------- сітки-примари з тваринами ----------
 
-/** turtle і dolphin стають помічниками; решта — просто врятовані види. */
+/** turtle, seal і dolphin стають помічниками; кит — просто врятований вид. Дельфін є в кожному морі. */
 export type Animal = 'turtle' | 'dolphin' | 'seal' | 'whale';
 
 export interface NetDef {
@@ -272,6 +299,7 @@ const REEF_SPECIES: SpeciesDef[] = [
   { id: 'tang', band: 1, at: 0.15, color: 0x2563eb, look: { model: 'fish_tang', behavior: 'school', count: 28, groups: 3, scale: 0.7, height: 2.2 } },
   { id: 'parrot', band: 1, at: 0.45, color: 0x34d399, look: { model: 'fish_parrot', behavior: 'wander', count: 12, groups: 6, scale: 0.9, height: 1.4 } },
   { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'dolphin', band: 2, at: null, color: 0x8a9cad },
   { id: 'moray', band: 1, at: 0.7, color: 0x7c8a35, look: { model: 'moray', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.5 } },
   { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 5, groups: 5, scale: 1.3, height: 1.2 } },
   { id: 'shark', band: 2, at: 0.4, color: 0x6f7f8b, look: { model: 'shark', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
@@ -287,6 +315,7 @@ const KELP_SPECIES: SpeciesDef[] = [
   { id: 'tuna', band: 1, at: 0.25, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 4 } },
   { id: 'otter', band: 1, at: 0.6, color: 0x6b4a2e, look: { model: 'otter', behavior: 'wander', count: 4, groups: 2, scale: 1, height: 30 } },
   { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'dolphin', band: 2, at: null, color: 0x8a9cad },
   { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 4, groups: 4, scale: 1.3, height: 1.2 } },
   { id: 'seal', band: 2, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
   { id: 'sunfish', band: 2, at: 0.6, color: 0xb8b3a6, look: { model: 'sunfish', behavior: 'wander', count: 3, groups: 3, scale: 1, height: 3 } },
@@ -302,6 +331,7 @@ const HARBOR_SPECIES: SpeciesDef[] = [
   { id: 'tuna', band: 1, at: 0.2, color: 0x1d2f5e, look: { model: 'fish_tuna', behavior: 'school', count: 16, groups: 2, scale: 1.25, height: 4 } },
   { id: 'octopus', band: 1, at: 0.45, color: 0xc0583c, look: { model: 'octopus', behavior: 'floor', count: 4, groups: 4, scale: 1, height: 0 } },
   { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'dolphin', band: 2, at: null, color: 0x8a9cad },
   { id: 'ray', band: 2, at: 0.2, color: 0x4a5866, look: { model: 'ray', behavior: 'glide', count: 4, groups: 4, scale: 1.3, height: 1.2 } },
   { id: 'conger', band: 2, at: 0.5, color: 0x5a5e62, look: { model: 'conger', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.6 } },
   { id: 'seal', band: 3, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
@@ -316,6 +346,7 @@ const TRENCH_SPECIES: SpeciesDef[] = [
   { id: 'glowjelly', band: 1, at: 0.15, color: 0x6fe8ff, look: { model: 'jelly_glow', behavior: 'wander', count: 10, groups: 5, scale: 1, height: 2.6 } },
   { id: 'conger', band: 1, at: 0.45, color: 0x5a5e62, look: { model: 'conger', behavior: 'wander', count: 4, groups: 4, scale: 1, height: 0.6 } },
   { id: 'turtle', band: 1, at: null, color: 0x7d6538 },
+  { id: 'dolphin', band: 2, at: null, color: 0x8a9cad },
   { id: 'lantern', band: 2, at: 0.2, color: 0x7ff9ff, look: { model: 'fish_lantern', behavior: 'school', count: 30, groups: 3, scale: 0.45, glow: 0x1a8fb0, height: 2.5 } },
   { id: 'squid', band: 2, at: 0.45, color: 0xc8503a, look: { model: 'squid', behavior: 'school', count: 12, groups: 2, scale: 1, height: 2.8 } },
   { id: 'seal', band: 2, at: null, color: 0x7a7f86, look: { model: 'seal', behavior: 'glide', count: 3, groups: 3, scale: 1, height: 3 } },
@@ -440,6 +471,8 @@ export const REGIONS: Record<RegionId, RegionDef> = {
       { x: -9, z: 70, animal: 'turtle' },
       { x: 11, z: 118, animal: 'turtle' },
       { x: -7, z: 160, animal: 'turtle' },
+      // Нові сітки — лише в кінець: у збереженнях врятовані тварини лежать за індексом сітки
+      { x: -14, z: 104, animal: 'dolphin' },
     ],
     species: REEF_SPECIES,
     unlock: { region: 'bay', clean: 0.8 },
@@ -477,6 +510,8 @@ export const REGIONS: Record<RegionId, RegionDef> = {
       { x: -10, z: 58, animal: 'turtle' },
       { x: 12, z: 104, animal: 'seal' },
       { x: -8, z: 150, animal: 'seal' },
+      // Нові сітки — лише в кінець: у збереженнях врятовані тварини лежать за індексом сітки
+      { x: -14, z: 120, animal: 'dolphin' },
     ],
     species: KELP_SPECIES,
     unlock: { region: 'reef', clean: 0.8 },
@@ -522,6 +557,8 @@ export const REGIONS: Record<RegionId, RegionDef> = {
       // У носовому трюмі корабля: туди веде лише прохід крізь перегородки
       { x: -5.9, z: 123, animal: 'turtle' },
       { x: 16, z: 160, animal: 'seal' },
+      // Нові сітки — лише в кінець: у збереженнях врятовані тварини лежать за індексом сітки
+      { x: 22, z: 132, animal: 'dolphin' },
     ],
     species: HARBOR_SPECIES,
     unlock: { region: 'kelp', clean: 0.8 },
@@ -564,6 +601,8 @@ export const REGIONS: Record<RegionId, RegionDef> = {
       { x: -14, z: 70, animal: 'turtle' },
       { x: 15, z: 112, animal: 'seal' },
       { x: 2, z: 166, animal: 'whale' },
+      // Нові сітки — лише в кінець: у збереженнях врятовані тварини лежать за індексом сітки
+      { x: -7, z: 104, animal: 'dolphin' },
     ],
     species: TRENCH_SPECIES,
     unlock: { region: 'harbor', clean: 0.8 },

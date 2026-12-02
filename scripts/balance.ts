@@ -40,11 +40,13 @@ const HAND_NET = 1.8; // с, коли працює автосітка
 const OVERHEAD = 5; // с між пірнаннями: здача, магазин
 const CLEANER_RATE = 0.035; // предметів за секунду від однієї риби-прибиральника
 const TURTLE_RATE = 0.02; // предметів за секунду від однієї черепахи (возить сама)
+const SEAL_RATE = 0.03; // тюлень швидший (SEAL.speed / TURTLE.speed ≈ 1.5)
 
 interface Item {
   z: number;
   value: number;
   slots: number;
+  big: boolean;
   clean: number;
   band: number;
   special?: 'lift' | 'oil';
@@ -69,7 +71,7 @@ function makeTrash(id: RegionId): Item[] {
   const items: Item[] = [];
   const push = (model: string, z: number) => {
     const k = TRASH_STATS[model];
-    items.push({ z, value: trashValue(k.value, z), slots: k.slots, clean: k.clean ?? 1, band: bandOf(z), special: k.special, bags: k.bags ?? 0 });
+    items.push({ z, value: trashValue(k.value, z), slots: k.slots, big: !!k.big, clean: k.clean ?? 1, band: bandOf(z), special: k.special, bags: k.bags ?? 0 });
   };
   for (let i = 0; i < R.trashCount; i++) {
     const z = 5 + Math.pow(rand(), 1.1) * (R.maxZ - 8);
@@ -85,12 +87,13 @@ function makeTrash(id: RegionId): Item[] {
 const fmtT = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const pad = (s: string | number, n: number) => String(s).padStart(n);
 
-// ---------- стан гравця, спільний для всіх морів ----------
-const levels: Levels = { oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0, lift: 0, sprayer: 0, lamp: 0, deep: 0 };
+// ---------- стан гравця, спільний для всіх морів (спорядження, прибиральники й тварини — у кожному морі свої) ----------
+let levels: Levels;
 let coins = 0;
 let cleaners = 0;
 let cleanerFound = false;
 let turtles = 0;
+let seals = 0;
 let clock = 0;
 let lastAd = -Infinity;
 let adsTotal = 0;
@@ -99,6 +102,10 @@ const simRand = rng(1);
 for (const [tier, id] of REGION_IDS.entries()) {
   useRegion(id);
   const R = REGIONS[id];
+  levels = { oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0, lift: 0, sprayer: 0, lamp: 0, deep: 0 };
+  cleaners = 0;
+  turtles = 0;
+  seals = 0;
   const items = makeTrash(id);
 
   // ---------- статичний підсумок ----------
@@ -110,11 +117,10 @@ for (const [tier, id] of REGION_IDS.entries()) {
   const income = incTrash + incMile + incSpecies + incNets;
   let costGear = 0;
   for (const u of UPGRADES) {
-    const from = tier ? gearCap(u, tier - 1) : 0;
-    for (let l = from; l < gearCap(u, tier); l++) costGear += upgradeCost(u, l);
+    for (let l = 0; l < gearCap(u, tier); l++) costGear += upgradeCost(u, l);
   }
   let costCleaners = 0;
-  if (tier === 0) for (let n = 0; n < CLEANERS.max; n++) costCleaners += cleanerCost(n);
+  for (let n = 0; n < CLEANERS.max; n++) costCleaners += cleanerCost(n);
   const costAnchors = R.anchors.reduce((s, a) => s + a.cost, 0);
   const cost = costGear + costCleaners + costAnchors;
   const avgItem = incTrash / items.length;
@@ -124,10 +130,11 @@ for (const [tier, id] of REGION_IDS.entries()) {
   const coinsIn = coins;
   const left = items.slice();
   const bandTotal = new Array(BAND_COUNT).fill(0);
-  const bandGone = new Array(BAND_COUNT).fill(0);
+  // Як у грі: пояс чистішає, щойно сміття зрушили з дна, а не коли його здали
+  const bandTaken = new Array(BAND_COUNT).fill(0);
   for (const it of items) bandTotal[it.band] += it.clean;
   const bandLeft = bandTotal.map((_, b) => items.filter((it) => it.band === b).length);
-  const clean = (b: number) => bandGone[b] / bandTotal[b];
+  const clean = (b: number) => bandTaken[b] / bandTotal[b];
   const miles = new Array(BAND_COUNT).fill(0);
   const found = new Set<string>();
   const rescued = R.nets.map(() => false);
@@ -162,7 +169,15 @@ for (const [tier, id] of REGION_IDS.entries()) {
         coins += speciesBonus(sp.band);
       }
       if (n.animal === 'turtle') turtles++;
+      else if (n.animal === 'seal') seals++;
     });
+  }
+
+  /** Предмет зрушили з дна: пояс одразу чистішає, віхи й види відкриваються під час пірнання. */
+  function take(it: (typeof items)[number]): void {
+    bandTaken[it.band] += it.clean;
+    bandLeft[it.band]--;
+    progress();
   }
 
   /** Що можна купити зараз: [назва, ціна, купити]. */
@@ -230,32 +245,29 @@ for (const [tier, id] of REGION_IDS.entries()) {
       haul += it.value;
       if (!it.special) slots -= it.slots;
       else if (it.special === 'lift') bags -= it.bags;
-      bandGone[it.band] += it.clean;
-      bandLeft[it.band]--;
+      take(it);
       left.splice(i, 1);
       // Риби-прибиральники підносять дрібне сміття, поки водолаз працює
       let extra = Math.floor(dt * helperRate + simRand());
       for (let j = 0; extra > 0 && j < left.length && slots > 0; j++) {
         const e = left[j];
-        if (e.special || e.slots > 1) continue;
+        if (e.special || e.big) continue;
         haul += e.value;
         slots--;
-        bandGone[e.band] += e.clean;
-        bandLeft[e.band]--;
+        take(e);
         left.splice(j--, 1);
         extra--;
       }
       if (slots <= 0) break;
     }
     if (t === 0) t = 20; // нічого не влізло — гравець марно пірнув
-    // Черепахи самі возять сміття на станцію
-    const turtleN = Math.min(left.filter((e) => !e.special).length, Math.floor((t + OVERHEAD) * turtles * TURTLE_RATE));
+    // Черепахи й тюлені самі возять сміття на станцію
+    const turtleN = Math.min(left.filter((e) => !e.special).length, Math.floor((t + OVERHEAD) * (turtles * TURTLE_RATE + seals * SEAL_RATE)));
     for (let k = 0; k < turtleN; k++) {
       const j = left.findIndex((e) => !e.special);
       const e = left[j];
       haul += e.value;
-      bandGone[e.band] += e.clean;
-      bandLeft[e.band]--;
+      take(e);
       left.splice(j, 1);
     }
     const ret = (Math.abs(pos - anchorZ) + 6) / st.speed;

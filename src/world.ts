@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WORLD, ANCHORS, REGION, REGIONS, TRASH_STATS, clamp, type RegionId } from './config';
 import { glows, model } from './assets';
-import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial } from './water';
+import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial, waterLowQuality } from './water';
 import { inWreck, pilings, wreckLocal } from './wreck';
 import { CulledMesh } from './cull';
 import { addRock, footprint } from './rocks';
@@ -117,12 +117,24 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Висота дна в поточному регіоні; біля бічних меж дно круто здіймається. */
+/** Найвище, куди підходить дно біля берега: під самою поверхнею, але з води не виходить. */
+const SHORE_CAP = -0.35;
+
+/** Плавний мінімум (k — ширина переходу). */
+function smin(a: number, b: number, k: number): number {
+  const t = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
+  return b + (a - b) * t - k * t * (1 - t);
+}
+
+/**
+ * Висота дна в поточному регіоні. Стін по краях немає: за межею, куди пускають водолаза, дно тягнеться далі
+ * у відкритий океан, з пологими далекими пагорбами, що тонуть у тумані.
+ */
 export function heightAt(x: number, z: number): number {
   let h = TERRAIN[REGION.id](x, z);
-  const edge = Math.abs(x) - (WORLD.halfWidth - 6);
-  if (edge > 0) h += edge * edge * 0.15;
-  return h;
+  const out = Math.max(smoothstep(WORLD.halfWidth, WORLD.halfWidth + 30, Math.abs(x)), smoothstep(WORLD.maxZ + 5, WORLD.maxZ + 40, z));
+  if (out > 0) h += out * (valueNoise(x * 0.025 + 51, z * 0.025 - 17) * 5 + valueNoise(x * 0.07 - 3, z * 0.07 + 29) * 1.5);
+  return smin(h, SHORE_CAP, 1.5);
 }
 
 // ---------- рельєф, як його малює GPU ----------
@@ -286,6 +298,10 @@ export interface World {
   readonly vent: THREE.Vector3;
   /** Віха чистоти: на мить яскравіше сонце, промені й каустики, вода прозоріша. */
   flash(): void;
+  /** Світло маяка станції (main.ts вимикає його, коли його куля дії поза кадром). */
+  readonly beacon: THREE.PointLight;
+  /** Човен між камерою й водолазом (або камера під самим днищем) — робимо його напівпрозорим. */
+  fadeBoat(dt: number, eye: THREE.Vector3, focus: THREE.Vector3): void;
 }
 
 export function createWorld(scene: THREE.Scene, rand: () => number): World {
@@ -309,41 +325,72 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const backdrop = createBackdrop();
   scene.add(backdrop.mesh);
 
-  // Дно: гладка сітка з кольорами у вершинах (пісок → мул, плями водоростей)
+  // Дно: сітка з кольорами у вершинах (пісок → мул, плями водоростей і світлого піску, темні схили).
+  // Посередині (де грають) — рівні дрібні клітинки, як і раніше; довкола — дедалі більші, до самого туману,
+  // щоб з будь-якого місця дно тяглося до обрію, а не обривалось.
   const zMin = WORLD.minZ - 15;
   const zMax = WORLD.maxZ + 15;
-  const plane = new THREE.PlaneGeometry(WORLD.halfWidth * 2 + 24, zMax - zMin, 80, 160);
-  plane.rotateX(-Math.PI / 2);
-  plane.translate(0, 0, (zMin + zMax) / 2);
-  const pos = plane.attributes.position;
+  const halfW = WORLD.halfWidth + 12;
+  const NX = 80;
+  const NZ = 160;
+  const ring = (from: number, dir: number, reach: number, n: number) =>
+    Array.from({ length: n }, (_, k) => from + dir * reach * Math.pow((k + 1) / n, 1.7));
+  const span = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, k) => a + ((b - a) * k) / n);
+  const OUT_X = 16;
+  const OUT_BACK = 8;
+  const OUT_FWD = 16;
+  const xs = [...ring(-halfW, -1, 120, OUT_X).reverse(), ...span(-halfW, halfW, NX), ...ring(halfW, 1, 120, OUT_X)];
+  const zs = [...ring(zMin, -1, 50, OUT_BACK).reverse(), ...span(zMin, zMax, NZ), ...ring(zMax, 1, 140, OUT_FWD)];
+  const cols = xs.length;
+  const plane = new THREE.BufferGeometry();
+  const pos = new THREE.BufferAttribute(new Float32Array(xs.length * zs.length * 3), 3);
+  const index: number[] = [];
+  for (let j = 0; j < zs.length; j++)
+    for (let i = 0; i < cols; i++) {
+      pos.setXYZ(i + cols * j, xs[i], heightAt(xs[i], zs[j]), zs[j]);
+      if (i < cols - 1 && j < zs.length - 1) {
+        // Діагональ b–d, як у PlaneGeometry: floorAt рахує висоту так само
+        const a = i + cols * j;
+        const b = a + cols;
+        index.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+  plane.setAttribute('position', pos);
+  plane.setIndex(index);
+  plane.computeVertexNormals();
+  const nrm = plane.attributes.normal;
   const colors = new Float32Array(pos.count * 3);
   const col = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
+    const y = pos.getY(i);
     const z = pos.getZ(i);
-    const y = heightAt(x, z);
-    pos.setY(i, y);
     col.copy(SAND).lerp(DEEP_SAND, clamp(-y / P.deepAt, 0, 1));
+    // Великі плями: де світліший чистий пісок, де темніший мул із галькою
+    const patch = valueNoise(x * 0.035 + 11, z * 0.035 - 4);
+    col.lerp(DEEP_SAND, clamp(-patch, 0, 1) * 0.35);
+    col.offsetHSL(0, 0, clamp(patch, 0, 1) * 0.05);
     const algae = clamp(valueNoise(x * 0.09 + 31, z * 0.09) * 1.6 - 0.4, 0, 0.55);
     col.lerp(ALGAE, algae * 0.6);
     const n = valueNoise(x * 0.7, z * 0.7) * 0.05 + valueNoise(x * 2.3, z * 2.3) * 0.03;
     col.offsetHSL(0, 0, n);
+    // Схили темніші: там не лежить світлий пісок, видно щільніший ґрунт
+    col.multiplyScalar(0.7 + 0.3 * smoothstep(0.7, 0.96, nrm.getY(i)));
     col.toArray(colors, i * 3);
   }
   plane.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  plane.computeVertexNormals();
-  const gp = plane.parameters;
-  floorGrid = {
-    h: Float32Array.from({ length: pos.count }, (_, i) => pos.getY(i)),
-    x0: -gp.width / 2,
-    z0: zMin,
-    dx: gp.width / gp.widthSegments,
-    dz: gp.height / gp.heightSegments,
-    nx: gp.widthSegments,
-    nz: gp.heightSegments,
-  };
-  const terrainMat = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { caustics: true });
-  scene.add(new THREE.Mesh(plane, terrainMat));
+  // floorAt знає лише середню, рівномірну частину — там, де водолаз і все, що лежить на дні
+  const i0 = OUT_X;
+  const j0 = OUT_BACK;
+  const inner = new Float32Array((NX + 1) * (NZ + 1));
+  for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) inner[i + (NX + 1) * j] = pos.getY(i0 + i + cols * (j0 + j));
+  floorGrid = { h: inner, x0: -halfW, z0: zMin, dx: (halfW * 2) / NX, dz: (zMax - zMin) / NZ, nx: NX, nz: NZ };
+  const terrainMat = patchMaterial(new THREE.MeshLambertMaterial({ vertexColors: true }), { caustics: true, sand: true });
+  const terrain = new THREE.Mesh(plane, terrainMat);
+  // Дно — після всього непрозорого: що вже закрило його (каміння, корали, риби), тест глибини відкине,
+  // і дорогий шейдер дна з каустиками не рахується двічі для тих самих пікселів (біля каміння FPS падав)
+  terrain.renderOrder = 1;
+  scene.add(terrain);
 
   // Каміння — два варіанти з Blender. Кожен камінь — тверде тіло (rocks.ts).
   // Не лягає на сітки з тваринами (сітка 4.6 м завширшки, китова — у 3.2 раза більша, див. nets.ts) і важке сміття.
@@ -410,7 +457,12 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   scene.add(surface.mesh);
 
   // Човен-база з краном; з крана до станції на дні тягнеться гофрований шланг пилососа
-  const boat = new THREE.Mesh(model('boat'), modelMaterial({}));
+  const boatMat = modelMaterial({});
+  const boat = new THREE.Mesh(model('boat'), boatMat);
+  const boatBox = new THREE.Box3();
+  const boatRay = new THREE.Ray();
+  const boatHit = new THREE.Vector3();
+  let boatFade = 1;
   const station = new THREE.Mesh(model('station'), modelMaterial());
   const hose = new THREE.Mesh(
     new THREE.BufferGeometry(),
@@ -452,10 +504,12 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     return basePoint.copy(intake).setY(intake.y + 0.7);
   }
 
-  // Промені світла з поверхні, кожен мерехтить окремо
+  // Промені світла з поверхні, кожен мерехтить окремо. Це великі прозорі площини на весь зріст води —
+  // на телефоні кожна з них, що перед камерою, перемальовує пів екрана, тому їх там менше
   const shaftTex = makeShaftTexture();
   const shaftGeo = new THREE.PlaneGeometry(3, 34).translate(0, -17, 0);
   const shafts: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; ph: number; base: number }[] = [];
+  const fewShafts = waterLowQuality();
   for (let i = 0; i < 18; i++) {
     const mat = new THREE.MeshBasicMaterial({
       map: shaftTex,
@@ -471,7 +525,11 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     m.position.set((rand() * 2 - 1) * 30, 0, WORLD.minZ + rand() * (WORLD.maxZ - WORLD.minZ));
     m.rotation.z = (rand() - 0.5) * 0.35;
     m.scale.x = 0.5 + rand() * 1.4;
-    shafts.push({ mesh: m, mat, ph: rand() * 6.28, base: 0.6 + rand() * 0.6 });
+    const ph = rand() * 6.28;
+    const base = 0.6 + rand() * 0.6;
+    // rand() витрачаємо однаково на всіх пристроях — від послідовності залежать id сміття у збереженнях
+    if (fewShafts && i % 2) continue;
+    shafts.push({ mesh: m, mat, ph, base });
     scene.add(m);
   }
 
@@ -496,6 +554,11 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const fogTarget = new THREE.Color();
   const fogOut = new THREE.Color();
   const SKY = new THREE.Color(0xd8f6ff);
+  // Над водою: серпанок на обрії — той самий колір, що й горизонт неба (SKY_HORIZON у water.ts)
+  const HAZE = new THREE.Color(0xdbedfa);
+  // Підводна атмосфера окремо від того, що бачить камера: виринув — туман стає серпанком, пірнув — одразу вода
+  const fogUnder = fog.color.clone();
+  let densUnder = fog.density;
   const ABYSS = new THREE.Color(0x010508);
   const SNOW_COL = new THREE.Color(0xcfe8e0);
   const PLANKTON = new THREE.Color(0x6fd8ff);
@@ -506,8 +569,29 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     setBase,
     intake,
     vent,
+    beacon: lamp,
     flash() {
       pulse = 1;
+    },
+    fadeBoat(dt, eye, focus) {
+      if (!boat.geometry.boundingBox) boat.geometry.computeBoundingBox();
+      boat.updateMatrixWorld();
+      boatBox.copy(boat.geometry.boundingBox!).applyMatrix4(boat.matrixWorld).expandByScalar(0.4);
+      // Промінь від камери до голови й до ніг водолаза: закрито хоч щось — човен прозорий
+      let hide = boatBox.containsPoint(eye);
+      for (const dy of [0.5, -0.4]) {
+        if (hide) break;
+        boatHit.copy(focus).setY(focus.y + dy);
+        const d = eye.distanceTo(boatHit);
+        boatRay.set(eye, boatHit.sub(eye).divideScalar(d));
+        const hit = boatRay.intersectBox(boatBox, boatHit);
+        hide = hit !== null && eye.distanceTo(hit) < d;
+      }
+      boatFade += ((hide ? 0.25 : 1) - boatFade) * (1 - Math.exp(-dt * 8));
+      const see = boatFade < 0.99;
+      boatMat.opacity = see ? boatFade : 1;
+      boatMat.transparent = see;
+      boatMat.depthWrite = !see;
     },
     update(dt, camera, c, depth, dark) {
       t += dt;
@@ -517,12 +601,17 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
 
       // Атмосфера: брудно-зелена → прозоро-бірюзова; глибше — темніше
       fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85)).lerp(ABYSS, dark);
-      fog.color.lerp(fogTarget, k);
-      bg.copy(fog.color);
+      fogUnder.lerp(fogTarget, k);
       const densTarget = (0.05 + (0.018 - 0.05) * c + depth * 0.0005 + dark * 0.02) * (1 - 0.35 * glow);
-      fog.density += (densTarget - fog.density) * k;
-      fogOut.copy(fog.color).convertLinearToSRGB();
+      densUnder += (densTarget - densUnder) * k;
+      // Камера над водою: замість каламуті — прозоре повітря з легким серпанком і небо з хмарами
+      const above = clamp(camera.position.y / 0.2, 0, 1);
+      fog.color.copy(fogUnder).lerp(HAZE, above);
+      fog.density = densUnder + (0.004 - densUnder) * above;
+      bg.copy(fog.color);
+      fogOut.copy(fogUnder).convertLinearToSRGB();
       backdrop.color.copy(fogOut);
+      backdrop.above.value = above;
       backdrop.mesh.position.copy(camera.position);
       surface.deep.copy(fogOut).multiplyScalar(1.35);
       surface.sky.copy(SKY).lerp(fogOut, 0.35 * (1 - c));
@@ -535,10 +624,11 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       WATER.caustic.value = (0.25 + 0.85 * c) * (1 - dark) * (1 + 0.8 * glow);
       if (beacons) beacons.update(t, dark);
 
-      const shaftK = (0.04 + 0.2 * c + 0.35 * glow) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark);
+      const shaftK = (0.04 + 0.2 * c + 0.35 * glow) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark) * (1 - above);
       for (const s of shafts) {
         s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
         s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));
+        s.mesh.visible = s.mat.opacity > 0.004; // майже невидимий промінь не малюємо зовсім
       }
 
       // Човен погойдується на хвилях
@@ -562,7 +652,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       }
       snowGeo.attributes.position.needsUpdate = true;
       // У темряві замість «снігу» — світний планктон
-      snowMat.opacity = (0.75 - 0.45 * c) * (1 - 0.4 * dark);
+      snowMat.opacity = (0.75 - 0.45 * c) * (1 - 0.4 * dark) * (1 - above);
       snowMat.color.copy(SNOW_COL).lerp(PLANKTON, dark);
     },
   };

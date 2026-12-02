@@ -216,3 +216,9 @@ export function clearOfRocks(x: number, z: number, margin: number, ya = -Infinit
   push(margin, ya, yb, null);
   return [P.x, P.z];
 }
+
+/** Перед перебудовою світу (інше море): каміння старого моря більше ні з чим не зіштовхується. */
+export function resetRocks(): void {
+  rocks.length = 0;
+  grid.clear();
+}

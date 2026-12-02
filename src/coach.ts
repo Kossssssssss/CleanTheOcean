@@ -123,6 +123,7 @@ export class Coach {
   constructor(
     private readonly el: HTMLElement,
     done: string[],
+    signal: AbortSignal,
   ) {
     this.done = new Set(done);
     el.innerHTML = `<div class="coach-card"><div class="coach-icon"></div><div class="coach-body"><div class="coach-text"></div><div class="coach-sub"></div></div></div><div class="coach-dots"></div>`;
@@ -134,8 +135,8 @@ export class Coach {
       const k = KEY_ALIAS[e.code] ?? e.code;
       for (const b of el.querySelectorAll(`kbd[data-k="${k}"]`)) b.classList.toggle('down', on);
     };
-    addEventListener('keydown', (e) => press(e, true));
-    addEventListener('keyup', (e) => press(e, false));
+    addEventListener('keydown', (e) => press(e, true), { signal });
+    addEventListener('keyup', (e) => press(e, false), { signal });
   }
 
   add(...steps: Step[]): void {

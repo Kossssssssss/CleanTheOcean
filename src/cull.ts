@@ -21,6 +21,7 @@ export class CulledMesh extends THREE.InstancedMesh {
   /** x, y, z, радіус обмежувальної сфери кожного екземпляра; радіус 0 — схований (масштаб 0). */
   private spheres!: Float32Array;
   private idx!: Int32Array;
+  private keys: Float64Array | null = null;
   private local!: THREE.Sphere;
   private dirty = true;
 
@@ -76,6 +77,7 @@ export class CulledMesh extends THREE.InstancedMesh {
   cull(eye: THREE.Vector3, far: number): void {
     const sp = this.spheres;
     const idx = this.idx;
+    const keys = (this.keys ??= new Float64Array(idx.length));
     const planes = frustum.planes;
     let changed = this.dirty;
     let k = 0;
@@ -87,16 +89,25 @@ export class CulledMesh extends THREE.InstancedMesh {
       const y = sp[o + 1];
       const z = sp[o + 2];
       // Туман залежить від глибини вздовж погляду, тож і відсікаємо за нею
-      if ((x - eye.x) * fwd.x + (y - eye.y) * fwd.y + (z - eye.z) * fwd.z - r > far) continue;
+      const depth = (x - eye.x) * fwd.x + (y - eye.y) * fwd.y + (z - eye.z) * fwd.z;
+      if (depth - r > far) continue;
       for (let p = 0; p < 6; p++) {
         const n = planes[p].normal;
         if (n.x * x + n.y * y + n.z * z + planes[p].constant < -r) continue next;
       }
-      if (idx[k] !== i) {
-        idx[k] = i;
+      // Ключ = глибина (кроками по 1/16 м) і номер в одному числі: звичайне числове сортування дає порядок
+      keys[k++] = Math.floor(Math.min(Math.max(depth + 256, 0), 4095) * 16) * 65536 + i;
+    }
+    // Від ближніх до дальніх: дальнє, яке ближнє закриє, тест глибини відкидає ще до шейдера.
+    // У густих заростях (трава, ламінарія) це в рази менше перемальовування тих самих пікселів, а картинка та сама.
+    // Порядок міняється, лише коли екземпляри обганяють один одного за глибиною, тож і буфер оновлюємо рідко.
+    keys.subarray(0, k).sort();
+    for (let j = 0; j < k; j++) {
+      const i = keys[j] % 65536;
+      if (idx[j] !== i) {
+        idx[j] = i;
         changed = true;
       }
-      k++;
     }
     if (k !== this.count) changed = true;
     this.count = k;
@@ -128,6 +139,22 @@ export class CulledMesh extends THREE.InstancedMesh {
       this.instanceColor.needsUpdate = true;
     }
   }
+
+  /** Прогрів: усі екземпляри в буфер, щоб відеокарта отримала їх ще під заставкою. Наступний cull() знову відсіче. */
+  uncull(): void {
+    (this.instanceMatrix.array as Float32Array).set(this.src);
+    this.instanceMatrix.clearUpdateRanges();
+    this.instanceMatrix.needsUpdate = true;
+    if (this.srcColor && this.instanceColor) {
+      (this.instanceColor.array as Float32Array).set(this.srcColor);
+      this.instanceColor.clearUpdateRanges();
+      this.instanceColor.needsUpdate = true;
+    }
+    this.idx.fill(-1);
+    this.count = this.total;
+    this.visible = true;
+    this.dirty = true;
+  }
 }
 
 /** Викликати раз на кадр перед render, коли камеру вже поставлено. `far` — глибина, далі якої туман ховає все. */
@@ -137,4 +164,31 @@ export function cullInstances(camera: THREE.Camera, far: number): void {
   frustum.setFromProjectionMatrix(viewProj);
   camera.getWorldDirection(fwd);
   for (const m of all) m.cull(camera.position, far);
+}
+
+/**
+ * Чи може точкове світло освітити щось у кадрі: його куля дії (light.distance + margin) хоч краєм у полі зору
+ * й ближче за туман. Поза нею світло дає рівно нуль, тож його можна вимкнути без жодної різниці в картинці.
+ * Рахує за кадром, який поставив останній cullInstances().
+ */
+export function lightInView(light: THREE.PointLight, eye: THREE.Vector3, far: number, margin: number): boolean {
+  const p = light.position;
+  const r = light.distance + margin;
+  if ((p.x - eye.x) * fwd.x + (p.y - eye.y) * fwd.y + (p.z - eye.z) * fwd.z - r > far) return false;
+  for (const pl of frustum.planes) if (pl.normal.dot(p) + pl.constant < -r) return false;
+  return true;
+}
+
+/** Усі CulledMesh — у повному складі (для прогріву). */
+export function uncullAll(): void {
+  for (const m of all) m.uncull();
+}
+
+/** Об'єкти, що з'являються в сцені лише посеред гри: прогрів ненадовго додає їх, щоб їхні шейдери скомпілювались заздалегідь. */
+export const warmups: THREE.Object3D[] = [];
+
+/** Перед перебудовою світу (інше море): забути старі меші, щоб їх не відсікати й не тримати в пам'яті. */
+export function resetCull(): void {
+  all.length = 0;
+  warmups.length = 0;
 }

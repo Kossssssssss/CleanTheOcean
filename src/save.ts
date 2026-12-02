@@ -1,4 +1,4 @@
-import { BAND_COUNT, REGIONS, REGION_IDS, type Levels, type RegionId, type SpeciesId } from './config';
+import { BAND_COUNT, REGIONS, REGION_IDS, UPGRADES, gearCap, type Levels, type RegionId, type SpeciesId } from './config';
 import { platform } from './platform';
 
 // Ключ більше не міняємо: новий ключ = скинутий прогрес у всіх гравців.
@@ -6,7 +6,7 @@ import { platform } from './platform';
 const KEY = 'clean-ocean-save-v3';
 
 /** Версія формату збереження. Старі збереження без поля `version` — це версія 1. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export type RawSave = Record<string, any>;
 
@@ -32,6 +32,19 @@ const MIGRATIONS: Record<number, (d: RawSave) => RawSave> = {
     regions.bay = { ...regions.bay, species: species ?? [] };
     return { ...rest, regions };
   },
+  // v3 → v4: спорядження й риби-прибиральники — окремо для кожного моря.
+  // Де що купили, невідомо: кожне відвідане море отримує те, що було (у межах рівнів цього моря).
+  3: (d) => {
+    const { levels, cleaners, ...rest } = d;
+    const regions: RawSave = {};
+    for (const [id, r] of Object.entries(rest.regions ?? {})) {
+      const tier = REGION_IDS.indexOf(id as RegionId);
+      const lv: RawSave = {};
+      for (const u of UPGRADES) lv[u.id] = Math.min(levels?.[u.id] ?? 0, tier < 0 ? Infinity : gearCap(u, tier));
+      regions[id] = { ...(r as RawSave), levels: lv, cleaners: cleaners ?? 0 };
+    }
+    return { ...rest, regions };
+  },
 };
 
 /** Прогрес у конкретному регіоні. */
@@ -45,6 +58,9 @@ export interface RegionSave {
   milestones: number[];
   /** Знайдені види цього регіону. */
   species: SpeciesId[];
+  /** Спорядження й риби-прибиральники, куплені в цьому морі: у кожному новому морі прокачка з нуля. */
+  levels: Levels;
+  cleaners: number;
   won: boolean;
   /** Середня чистота регіону (для карти, коли регіон не завантажений). */
   clean: number;
@@ -59,9 +75,11 @@ export interface SaveData {
   /** Регіон, у якому зараз човен. */
   region: RegionId;
   coins: number;
-  levels: Levels;
-  cleaners: number;
   muted: boolean;
+  /** Налаштування: гучність музики й звуків 0…1, чутливість камери (множник). */
+  music: number;
+  sfx: number;
+  sens: number;
   /** Регіони, про відкриття яких уже сказали гравцю. */
   mapNotified: RegionId[];
   delivered: number;
@@ -72,6 +90,8 @@ export interface SaveData {
   regions: Partial<Record<RegionId, RegionSave>>;
 }
 
+const noLevels = (): Levels => ({ oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0, lift: 0, sprayer: 0, lamp: 0, deep: 0 });
+
 export function defaultRegionSave(id: RegionId): RegionSave {
   return {
     anchor: 0,
@@ -81,6 +101,8 @@ export function defaultRegionSave(id: RegionId): RegionSave {
     rescued: REGIONS[id].nets.map(() => false),
     milestones: new Array(BAND_COUNT).fill(0),
     species: [],
+    levels: noLevels(),
+    cleaners: 0,
     won: false,
     clean: 0,
     zoneTime: new Array(BAND_COUNT).fill(0),
@@ -93,9 +115,10 @@ export function defaultSave(): SaveData {
     version: SAVE_VERSION,
     region: 'bay',
     coins: 0,
-    levels: { oxygen: 0, cargo: 0, speed: 0, magnet: 0, suit: 0, lift: 0, sprayer: 0, lamp: 0, deep: 0 },
-    cleaners: 0,
     muted: false,
+    music: 1,
+    sfx: 1,
+    sens: 1,
     mapNotified: [],
     delivered: 0,
     time: 0,
@@ -118,6 +141,8 @@ function normalizeRegion(id: RegionId, d: RawSave): RegionSave {
   r.rescued = base.rescued.map((_, i) => !!d.rescued?.[i]);
   r.milestones = base.milestones.map((_, i) => d.milestones?.[i] ?? 0);
   r.species = Array.isArray(d.species) ? d.species : [];
+  r.levels = { ...base.levels, ...d.levels };
+  r.cleaners = typeof d.cleaners === 'number' ? d.cleaners : 0;
   r.zoneTime = base.zoneTime.map((_, i) => d.zoneTime?.[i] ?? 0);
   r.zoneDoneAt = base.zoneDoneAt.map((_, i) => d.zoneDoneAt?.[i] ?? 0);
   r.anchorsOwned = Math.min(r.anchorsOwned, REGIONS[id].anchors.length - 1);
@@ -154,7 +179,7 @@ export function loadSave(): SaveData | null {
     return null;
   }
   const base = defaultSave();
-  const s: SaveData = { ...base, ...d, levels: { ...base.levels, ...d.levels }, version: Math.max(SAVE_VERSION, versionOf(d)), regions: {} };
+  const s: SaveData = { ...base, ...d, version: Math.max(SAVE_VERSION, versionOf(d)), regions: {} };
   // Невідомі (новіші) регіони лишаємо як є, щоб не загубити їх при записі
   for (const [id, r] of Object.entries(d.regions ?? {})) {
     s.regions[id as RegionId] = id in REGIONS ? normalizeRegion(id as RegionId, r as RawSave) : (r as RegionSave);

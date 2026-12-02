@@ -60,7 +60,10 @@ export class Input {
   constructor(
     private readonly target: HTMLElement,
     overlay: HTMLElement,
+    /** Слухачі знімаються, коли гра перебудовується для іншого моря. */
+    signal: AbortSignal,
   ) {
+    const on = { signal };
     this.base = document.createElement('div');
     this.base.className = 'joy-base';
     this.knob = document.createElement('div');
@@ -76,9 +79,9 @@ export class Input {
     // На сенсорному екрані джойстик видно завжди — одразу ясно, де плисти
     if (matchMedia('(pointer: coarse)').matches) this.base.classList.add('home');
 
-    addEventListener('keydown', (e) => this.keys.add(e.code));
-    addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('keydown', (e) => this.keys.add(e.code), on);
+    addEventListener('keyup', (e) => this.keys.delete(e.code), on);
+    addEventListener('blur', () => this.keys.clear(), on);
     document.addEventListener('pointerlockchange', () => {
       this.lockAt = -1e9;
       if (this.locked) this.everLocked = this.relockWanted = true;
@@ -86,21 +89,29 @@ export class Input {
       else this.relockWanted = false; // Esc чи інше вікно — гравець сам забрав курсор, не нав'язуємо
       this.cross.classList.toggle('on', this.locked);
       this.lookDX = this.lookDY = 0;
-    });
+    }, on);
     document.addEventListener('pointerlockerror', () => {
       this.lockAt = -1e9;
       this.relockWanted = false; // без кліку браузер не дав — далі підказка «клацни»
       if (!this.everLocked) this.lockAvailable = false;
-    });
+    }, on);
 
-    target.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Свайп не прокручує сторінку й не гортає історію (у Safari touch-action діє не завжди) — гортаються лише панелі
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!(e.target as Element).closest?.('.panel')) e.preventDefault();
+      },
+      { passive: false, signal },
+    );
+    target.addEventListener('contextmenu', (e) => e.preventDefault(), on);
     target.addEventListener(
       'wheel',
       (e) => {
         this.zoom += e.deltaY;
         e.preventDefault();
       },
-      { passive: false },
+      { passive: false, signal },
     );
     // Усі координати — у системі гри (на повернутому екрані телефона вони не збігаються з clientX/Y)
     target.addEventListener('pointerdown', (e) => {
@@ -150,7 +161,7 @@ export class Input {
       this.base.classList.add('on');
       this.stick(p);
       target.setPointerCapture(e.pointerId);
-    });
+    }, on);
     target.addEventListener('pointermove', (e) => {
       if (this.locked) {
         this.lookDX += e.movementX;
@@ -174,7 +185,7 @@ export class Input {
       if (e.pointerId !== this.pointerId) return;
       if (Math.hypot(p.x - this.downX, p.y - this.downY) > 12) this.moved = true;
       this.stick(p);
-    });
+    }, on);
     const end = (e: PointerEvent) => {
       if (e.pointerId === this.lookId) {
         this.lookId = null;
@@ -203,8 +214,8 @@ export class Input {
       this.placeBase(this.homeX, this.homeY);
       this.knob.style.transform = 'translate(-50%, -50%)';
     };
-    target.addEventListener('pointerup', end);
-    target.addEventListener('pointercancel', end);
+    target.addEventListener('pointerup', end, on);
+    target.addEventListener('pointercancel', end, on);
   }
 
   /** Джойстик за точкою пальця p (у координатах гри). */

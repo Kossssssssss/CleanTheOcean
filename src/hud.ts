@@ -1,3 +1,4 @@
+import { ICON } from './coach';
 import { iconize, noEmoji } from './emoji';
 import { L } from './i18n';
 import { view } from './view';
@@ -6,6 +7,8 @@ import { view } from './view';
 const SHOP_MAX_W = 720;
 const CARD_MIN_W = 96;
 const CARD_GAP = 8;
+/** Проміжок між появою повідомлень, с. */
+const TOAST_GAP = 0.35;
 
 export type ShopTab = 'gear' | 'helpers' | 'boat' | 'map';
 
@@ -32,6 +35,17 @@ export interface LogEntry {
   zone: string;
 }
 
+export type SettingKey = 'music' | 'sfx' | 'sens';
+
+/** Межі повзунка чутливості камери, % від звичайної. */
+const SENS_MIN = 30;
+const SENS_MAX = 300;
+
+/** Рядок довідки: іконка (HTML) і текст (уже безпечний HTML). */
+const row = (icon: string, html: string) => `<div class="hrow"><span class="hic">${icon}</span><span>${html}</span></div>`;
+const gi = (c: string) => `<i class="gi gi-${c}"></i>`;
+const kb = (...k: string[]) => k.map((x) => `<kbd>${esc(x)}</kbd>`).join('');
+
 export interface DialogButton {
   act: string;
   label: string;
@@ -44,6 +58,8 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export class Hud {
   /** Усі натискання кнопок приходять сюди як рядок `data-act`. */
   onAction: (act: string) => void = () => {};
+  /** Повзунок у налаштуваннях: music/sfx 0…1, sens — множник. */
+  onSetting: (key: SettingKey, value: number) => void = () => {};
   /** Картки для вкладки магазину. */
   shopCards: (tab: ShopTab) => Card[] = () => [];
   tab: ShopTab = 'gear';
@@ -51,8 +67,14 @@ export class Hud {
   private readonly el: Record<string, HTMLElement> = {};
   private readonly cache = new Map<HTMLElement, string>();
   private readonly toasts: { el: HTMLElement; time: number }[] = [];
+  /** Повідомлення в черзі: з'являються по одному з проміжком TOAST_GAP, а не всі в одному кадрі. */
+  private readonly toastQueue: { msg: string; sec: number; kind: string }[] = [];
+  private toastGap = 0;
+  private bump: Animation | null = null;
   private lastCoins = -1;
   private shopOn = false;
+  /** Ширина магазину: міряємо лише при зміні розміру екрана, а не щоразу (читання розкладки посеред кадру дороге). */
+  private shopW = 0;
 
   constructor(root: HTMLElement) {
     root.insertAdjacentHTML(
@@ -64,8 +86,10 @@ export class Hud {
           <div class="tools">
             <button class="icon" data-act="log" aria-label="log"><i class="gi gi-log"></i></button>
             <button class="icon mute" data-act="mute" aria-label="sound"><i class="gi gi-sound"></i></button>
+            <button class="icon" data-act="settings" aria-label="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
           </div>
         </div>
+        <div class="o2-head"><i class="gi gi-up-oxygen"></i><div class="o2h-bar"><div class="o2h-fill"></div></div></div>
         <div class="zone"><span class="zone-name"></span><div class="bar"><div class="zone-fill"></div></div></div>
         <div class="feed"><div class="coach"></div><div class="toasts"></div></div>
         <div class="action"><span class="action-label"></span><div class="bar"><div class="action-fill"></div></div></div>
@@ -80,6 +104,7 @@ export class Hud {
           <div class="cards"></div>
         </div>
         <div class="modal log-modal"><div class="panel log-panel"></div></div>
+        <div class="modal set-modal"><div class="panel set-panel"></div></div>
         <div class="modal dialog-modal"><div class="panel dialog-panel"></div></div>
         <div class="flash"></div>
         <div class="fade"></div>
@@ -89,8 +114,8 @@ export class Hud {
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
     for (const k of [
-      'o2', 'o2-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
-      'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'dialog-modal', 'dialog-panel',
+      'o2', 'o2-fill', 'o2-head', 'o2h-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
+      'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'set-modal', 'set-panel', 'dialog-modal', 'dialog-panel',
       'flash', 'fade', 'fps', 'debug',
     ]) {
       this.el[k] = hud.querySelector<HTMLElement>(`.${k}`)!;
@@ -104,6 +129,15 @@ export class Hud {
         this.refreshShop();
       }
       this.onAction(act);
+    });
+    // Повзунки налаштувань: значення одразу в гру, панель не перемальовуємо (інакше обірветься перетягування)
+    hud.addEventListener('input', (e) => {
+      const r = e.target as HTMLInputElement;
+      const k = r.dataset.set as SettingKey | undefined;
+      if (!k) return;
+      const v = Number(r.value) / 100;
+      r.parentElement!.querySelector('output')!.textContent = `${r.value}%`;
+      this.onSetting(k, v);
     });
     // Кнопки не повинні запускати джойстик
     hud.addEventListener('pointerdown', (e) => {
@@ -134,12 +168,26 @@ export class Hud {
     this.el.o2.classList.toggle('low', frac < 0.25);
   }
 
+  /** Кисень над головою водолаза — там, куди гравець і так дивиться. `at` — точка на екрані (координати гри); null — сховати. */
+  setOxygenHead(frac: number, at: { x: number; y: number } | null): void {
+    const el = this.el['o2-head'];
+    el.classList.toggle('on', at !== null);
+    if (!at) return;
+    el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
+    this.el['o2h-fill'].style.transform = `scaleX(${Math.max(0, frac).toFixed(3)})`;
+    el.classList.toggle('mid', frac >= 0.25 && frac < 0.5);
+    el.classList.toggle('low', frac < 0.25);
+  }
+
   setStats(coins: number, used: number, cap: number, depth: string): void {
     if (coins > this.lastCoins && this.lastCoins >= 0) {
-      const c = this.el.coins;
-      c.classList.remove('bump');
-      void c.offsetWidth;
-      c.classList.add('bump');
+      // Через Web Animations: перезапуск CSS-анімації вимагав читати offsetWidth — примусовий перерахунок
+      // розкладки всього інтерфейсу посеред кадру (якраз коли продаєш сміття й відкривається магазин)
+      this.bump?.cancel();
+      this.bump = this.el.coins.animate(
+        [{ transform: 'none' }, { transform: 'scale(1.25)', color: '#ffd166', offset: 0.4 }, { transform: 'none' }],
+        { duration: 300, easing: 'ease-out' },
+      );
     }
     this.lastCoins = coins;
     this.text(this.el['coins-v'], String(coins));
@@ -176,6 +224,15 @@ export class Hud {
   }
 
   toast(msg: string, sec = 2.4, kind = ''): void {
+    this.toastQueue.push({ msg, sec, kind });
+    if (this.toastGap <= 0) this.nextToast();
+  }
+
+  private nextToast(): void {
+    const t = this.toastQueue.shift();
+    if (!t) return;
+    this.toastGap = TOAST_GAP;
+    const { msg, sec, kind } = t;
     const el = document.createElement('div');
     el.className = `toast ${kind}`;
     el.innerHTML = iconize(esc(msg));
@@ -210,13 +267,18 @@ export class Hud {
     this.el.shop.classList.toggle('on', on);
   }
 
-  refreshShop(): void {
+  /** `remeasure` — змінився розмір екрана: заново поміряти ширину магазину. */
+  refreshShop(remeasure = false): void {
+    // Ширина магазину — з розкладки (на телефоні він праворуч від джойстика й вужчий за екран).
+    // Міряємо до будь-яких змін DOM, тож браузер не перераховує розкладку двічі
+    if (remeasure || !this.shopW) this.shopW = this.el.shop.clientWidth;
     for (const b of this.el.tabs.querySelectorAll<HTMLButtonElement>('button')) {
       b.classList.toggle('sel', b.dataset.act === `tab:${this.tab}`);
     }
     const cards = this.shopCards(this.tab);
     // Без прокрутки: усі картки видно одразу. Не влазять в один ряд — два рівні ряди (9 карток → 5 + 4)
-    const fit = Math.max(1, Math.floor((Math.min(view.w * 0.96, SHOP_MAX_W) + CARD_GAP) / (CARD_MIN_W + CARD_GAP)));
+    const width = this.shopW || view.w * 0.96;
+    const fit = Math.max(1, Math.floor((Math.min(width, SHOP_MAX_W) + CARD_GAP) / (CARD_MIN_W + CARD_GAP)));
     const rows = Math.ceil(cards.length / fit);
     this.el.cards.style.setProperty('--cols', String(Math.max(1, Math.ceil(cards.length / rows))));
     this.html(
@@ -226,7 +288,9 @@ export class Hud {
           const pips = c.pips
             ? `<span class="pips">${'<i class="f"></i>'.repeat(c.pips[0])}${'<i></i>'.repeat(c.pips[1] - c.pips[0])}</span>`
             : '';
-          return `<button class="card ${c.state}" data-act="${c.act}" ${c.state === 'buy' || c.state === 'ad' ? '' : 'disabled'}>
+          // Довге слово в назві («Ламінарієвий», «Глибоководна») — дрібніший шрифт, щоб влізло без переносу
+          const long = Math.max(...c.title.split(/\s+/).map((w) => w.length)) > 10 ? ' long' : '';
+          return `<button class="card ${c.state}${long}" data-act="${c.act}" ${c.state === 'buy' || c.state === 'ad' ? '' : 'disabled'}>
             ${c.icon ? `<i class="gi gi-${c.icon}"></i>` : ''}<b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${c.coin ? '<i class="gi gi-coin"></i>' : c.state === 'locked' ? '<i class="gi gi-lock"></i>' : c.state === 'done' ? '<i class="gi gi-check"></i>' : c.state === 'ad' ? '<i class="gi gi-ad"></i>' : ''}<span>${c.state === 'ad' ? esc(noEmoji(c.price)) : iconize(esc(c.price))}</span></em></button>`;
         })
         .join(''),
@@ -254,6 +318,62 @@ export class Hud {
        <div class="log-zones">${z}</div>
        <div class="log-grid">${g}</div>
        <div class="foot"><span>${esc(found)}</span><button class="danger" data-act="reset">${esc(resetLabel)}</button></div>`,
+    );
+  }
+
+  /**
+   * Налаштування: гучність музики, звуків, чутливість камери + коротка довідка (керування під пристрій і всі механіки).
+   * Не влазить — панель гортається.
+   */
+  showSettings(open: boolean, v: Record<SettingKey, number> = { music: 1, sfx: 1, sens: 1 }, touch = false, keys: (code: string) => string = (c) => c): void {
+    this.el['set-modal'].classList.toggle('on', open);
+    if (!open) return;
+    const H = L.help;
+    const T = L.tut;
+    const slider = (k: SettingKey, label: string, min: number, max: number) => {
+      const val = Math.round(Math.min(max, Math.max(min, v[k] * 100)));
+      return `<label class="srow"><span>${esc(label)}</span><input type="range" data-set="${k}" min="${min}" max="${max}" step="5" value="${val}"><output>${val}%</output></label>`;
+    };
+    const b = (s: string) => `<b>${iconize(esc(s))}</b>`;
+    const t = (s: string) => iconize(esc(s));
+    const controls = touch
+      ? [
+          row(ICON.joystick, `${b(H.swim)} — ${t(H.joystick)}`),
+          row(ICON.swipe, `${b(H.look)} — ${t(H.swipe)}`),
+          row(ICON.tap, `${b(H.grab)} — ${t(H.tap)}`),
+          row(gi('dolphin'), `${b(H.tow)} — ${t(H.towBtn)}`),
+        ]
+      : [
+          row(kb(...['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(keys)), `${b(H.swim)} — ${t(H.arrows)}`),
+          row(ICON.mouseLook, `${b(H.look)} — ${t(H.mouse)}`),
+          row(kb(keys('KeyE')), `${b(H.grab)} — ${t(H.click)}`),
+          row(kb(keys('KeyQ'), keys('KeyR')), b(H.turn)),
+          row(kb(H.wheel), b(H.zoom)),
+          row(kb('Space'), b(H.tow)),
+          row(kb(keys('KeyL'), 'Tab'), b(L.logTitle)),
+          row(kb(keys('KeyM')), b(H.mute)),
+          row(kb('Esc'), b(H.cursor)),
+        ];
+    const rules = [
+      row(gi('up-oxygen'), t(H.o2)),
+      row(gi('up-cargo'), t(H.bag)),
+      row(gi('coin'), t(H.shop)),
+      row(gi('up-magnet'), `${b(L.upgrades.magnet[0])} — ${t(L.autoNetDesc)}`),
+      row(gi('log'), t(H.clean)),
+      row(gi('cleaner'), t(H.cleaners)),
+      row(gi('turtle'), t(H.nets)),
+      row(gi('anchor'), t(H.boat)),
+      row(gi('sp-glowjelly'), t(H.jelly)),
+      row(gi('cold'), `${b(T.cold)} — ${t(T.coldSub)}`),
+      row(gi('up-lift'), `${b(T.harbor)} — ${t(T.harborSub)}`),
+      row(gi('up-lamp'), `${b(T.dark)} — ${t(T.darkSub)}`),
+    ];
+    this.html(
+      this.el['set-panel'],
+      `<div class="head"><h2>${esc(H.title)}</h2><button class="icon" data-act="close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+       <div class="sliders">${slider('music', H.music, 0, 100)}${slider('sfx', H.sfx, 0, 100)}${slider('sens', H.sens, SENS_MIN, SENS_MAX)}</div>
+       <h3>${esc(H.controls)}</h3>${controls.join('')}
+       <h3>${esc(H.rules)}</h3>${rules.join('')}`,
     );
   }
 
@@ -290,6 +410,7 @@ export class Hud {
   }
 
   update(dt: number): void {
+    if (this.toastGap > 0 && (this.toastGap -= dt) <= 0) this.nextToast();
     for (let i = this.toasts.length - 1; i >= 0; i--) {
       const t = this.toasts[i];
       t.time -= dt;

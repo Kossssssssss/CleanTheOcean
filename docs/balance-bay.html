@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Баланс Бухти</title>
+<style>
+:root{--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e6e6e6;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--band:#0aac2322;--bad:#dc3c3d18}
+@media (prefers-color-scheme:dark){:root{--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#2c2c2c;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--band:#0aac2330;--bad:#dc3c3d26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--ink2);margin:0 0 20px}
+.card{background:var(--surface);border-radius:12px;padding:16px 16px 8px;margin:0 0 16px;box-shadow:0 1px 2px #0001}
+h2{font-size:15px;margin:0 0 2px}
+.card p{color:var(--ink2);margin:0 0 8px;font-size:13px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin:0 0 4px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+.legend i.ln{height:3px;border-radius:2px;vertical-align:3px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--ink2);font-size:11px}
+.tt{position:fixed;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px #0003;display:none;max-width:280px;z-index:9}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px}
+.kpi{background:var(--surface);border-radius:12px;padding:12px 14px;box-shadow:0 1px 2px #0001}
+.kpi b{display:block;font-size:22px}
+.kpi span{color:var(--ink2);font-size:12px}
+details{margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:12px}
+td,th{padding:3px 6px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap}
+th{color:var(--ink2);font-weight:500}
+td:last-child,th:last-child{text-align:left;white-space:normal}
+.scroll{overflow-x:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Бухта: крива балансу</h1>
+<p class="sub">Симулятор <code>scripts/balance.ts</code> на поточних цінах із <code>src/config.ts</code>: гравець чистить від берега вглиб і щоразу купує найдешевше. Час умовний, відкалібрований під замір ~17 хв.</p>
+
+<div class="kpis" id="kpis"></div>
+
+<div class="card">
+  <h2>1. Скільки пірнань треба на наступну покупку</h2>
+  <p>Ціна найдешевшого рівня ÷ дохід за останнє пірнання (лише сміття). Зелена смуга — ціль 0.7–1.5: «важкувато, але покупка кожне 1–2 пірнання». Вище — гравець довго нічого не отримує, нижче — купує все пачками.</p>
+  <div class="legend"><span><i class="ln" style="background:var(--s1)"></i>без реклами</span><span><i class="ln" style="background:var(--s2)"></i>з рекламою «Даром»</span></div>
+  <div id="c1"></div>
+</div>
+
+<div class="card">
+  <h2>2. Дохід за пірнання і ціна наступної покупки, 💰</h2>
+  <p>Без реклами. Стовпчик — що принесло пірнання: сміття + бонуси (віхи чистоти, нові види, сітки). Лінія — ціна найдешевшого рівня після покупок.</p>
+  <div class="legend"><span><i style="background:var(--s1)"></i>сміття</span><span><i style="background:var(--s3)"></i>бонуси</span><span><i class="ln" style="background:var(--ink)"></i>наступна ціна</span></div>
+  <div id="c2"></div>
+</div>
+
+<div class="card">
+  <h2>3. Чистота поясів і якорі</h2>
+  <p>Без реклами. Ромб — куплено якір (човен переїжджає до наступного поясу).</p>
+  <div class="legend"><span><i class="ln" style="background:var(--s1)"></i>Мілина</span><span><i class="ln" style="background:var(--s2)"></i>Рифи</span><span><i class="ln" style="background:var(--s3)"></i>Схил</span><span><i class="ln" style="background:var(--s4)"></i>Глибина</span></div>
+  <div id="c3"></div>
+</div>
+
+<div class="card">
+  <h2>4. Що обмежує пірнання: місце в мішку</h2>
+  <p>Без реклами. Стовпчик — скільки місць зайнято, сіра рамка — розмір мішка. Повний мішок — пірнання обмежив мішок; ні — кисень.</p>
+  <div class="legend"><span><i style="background:var(--s1)"></i>закінчився кисень</span><span><i style="background:var(--s2)"></i>заповнився мішок</span></div>
+  <div id="c4"></div>
+</div>
+
+<div class="card">
+  <h2>5. Коли гравець щось отримує</h2>
+  <p>Кожна точка — покупка (▶ — за рекламу).</p>
+  <div id="c5"></div>
+</div>
+
+<div class="card">
+  <h2>Таблиця пірнань (без реклами)</h2>
+  <details><summary>Показати</summary><div class="scroll" id="tbl"></div></details>
+</div>
+</main>
+<div class="tt" id="tt"></div>
+<script>const NOADS=[{"n":1,"t0":0,"t1":31,"dur":23,"haul":5,"bonus":0,"coins":5,"after":5,"o2":30,"cargo":8,"used":5,"lim":"o2","anchor":0,"clean":[8,0,0,0],"buys":[],"next":14,"cleaners":0,"turtles":0},{"n":2,"t0":31,"t1":63,"dur":24,"haul":6,"bonus":10,"coins":21,"after":7,"o2":30,"cargo":8,"used":5,"lim":"o2","anchor":0,"clean":[15,0,0,0],"buys":["cargo1:14"],"next":16,"cleaners":0,"turtles":0},{"n":3,"t0":63,"t1":91,"dur":19,"haul":4,"bonus":0,"coins":11,"after":11,"o2":30,"cargo":11,"used":4,"lim":"o2","anchor":0,"clean":[21,0,0,0],"buys":[],"next":16,"cleaners":0,"turtles":0},{"n":4,"t0":91,"t1":121,"dur":20,"haul":8,"bonus":8,"coins":27,"after":11,"o2":30,"cargo":11,"used":4,"lim":"o2","anchor":0,"clean":[27,0,0,0],"buys":["oxygen1:16"],"next":18,"cleaners":0,"turtles":0},{"n":5,"t0":121,"t1":156,"dur":25,"haul":9,"bonus":10,"coins":30,"after":12,"o2":38,"cargo":11,"used":5,"lim":"o2","anchor":0,"clean":[35,0,0,0],"buys":["cargo2:18"],"next":20,"cleaners":0,"turtles":0},{"n":6,"t0":156,"t1":192,"dur":26,"haul":12,"bonus":0,"coins":24,"after":4,"o2":38,"cargo":14,"used":5,"lim":"o2","anchor":0,"clean":[42,0,0,0],"buys":["speed1:20"],"next":20,"cleaners":0,"turtles":0},{"n":7,"t0":192,"t1":228,"dur":25,"haul":11,"bonus":26,"coins":41,"after":21,"o2":38,"cargo":14,"used":5,"lim":"o2","anchor":0,"clean":[50,0,0,0],"buys":["cleaner1:20"],"next":22,"cleaners":1,"turtles":0},{"n":8,"t0":228,"t1":266,"dur":26,"haul":15,"bonus":0,"coins":36,"after":14,"o2":38,"cargo":14,"used":6,"lim":"o2","anchor":0,"clean":[59,0,0,0],"buys":["oxygen2:22"],"next":26,"cleaners":1,"turtles":0},{"n":9,"t0":266,"t1":311,"dur":33,"haul":17,"bonus":0,"coins":31,"after":5,"o2":46,"cargo":14,"used":6,"lim":"o2","anchor":0,"clean":[68,0,0,0],"buys":["cargo3:26"],"next":30,"cleaners":1,"turtles":0},{"n":10,"t0":311,"t1":352,"dur":29,"haul":16,"bonus":34,"coins":55,"after":25,"o2":46,"cargo":17,"used":5,"lim":"o2","anchor":0,"clean":[76,0,0,0],"buys":["oxygen3:30"],"next":30,"cleaners":1,"turtles":0},{"n":11,"t0":352,"t1":403,"dur":38,"haul":26,"bonus":0,"coins":51,"after":21,"o2":54,"cargo":17,"used":9,"lim":"o2","anchor":0,"clean":[88,0,0,0],"buys":["speed2:30"],"next":30,"cleaners":1,"turtles":0},{"n":12,"t0":403,"t1":456,"dur":39,"haul":34,"bonus":32,"coins":87,"after":27,"o2":54,"cargo":17,"used":10,"lim":"o2","anchor":1,"clean":[100,0,0,0],"buys":["anchor1:60"],"next":30,"cleaners":1,"turtles":0},{"n":13,"t0":456,"t1":501,"dur":39,"haul":41,"bonus":25,"coins":93,"after":27,"o2":54,"cargo":17,"used":14,"lim":"o2","anchor":1,"clean":[100,18,0,0],"buys":["cleaner2:30","cargo4:36"],"next":40,"cleaners":2,"turtles":0},{"n":14,"t0":501,"t1":549,"dur":40,"haul":42,"bonus":101,"coins":170,"after":6,"o2":54,"cargo":20,"used":13,"lim":"o2","anchor":1,"clean":[100,34,0,0],"buys":["oxygen4:40","magnet1:40","speed3:42","cleaner3:42"],"next":48,"cleaners":3,"turtles":2},{"n":15,"t0":549,"t1":597,"dur":40,"haul":73,"bonus":57,"coins":136,"after":6,"o2":62,"cargo":20,"used":20,"lim":"cargo","anchor":2,"clean":[100,58,0,0],"buys":["anchor2:130"],"next":48,"cleaners":3,"turtles":2},{"n":16,"t0":597,"t1":648,"dur":43,"haul":79,"bonus":48,"coins":133,"after":33,"o2":62,"cargo":20,"used":19,"lim":"o2","anchor":2,"clean":[100,81,0,0],"buys":["cargo5:48","oxygen5:52"],"next":55,"cleaners":3,"turtles":2},{"n":17,"t0":648,"t1":699,"dur":44,"haul":76,"bonus":64,"coins":173,"after":6,"o2":70,"cargo":23,"used":16,"lim":"o2","anchor":2,"clean":[100,100,1,0],"buys":["magnet2:55","speed4:56","cleaner4:56"],"next":62,"cleaners":4,"turtles":2},{"n":18,"t0":699,"t1":738,"dur":32,"haul":122,"bonus":64,"coins":192,"after":64,"o2":70,"cargo":23,"used":23,"lim":"cargo","anchor":2,"clean":[100,100,28,0],"buys":["cargo6:62","oxygen6:66"],"next":70,"cleaners":4,"turtles":2},{"n":19,"t0":738,"t1":786,"dur":40,"haul":143,"bonus":158,"coins":365,"after":55,"o2":78,"cargo":26,"used":26,"lim":"cargo","anchor":3,"clean":[100,100,59,0],"buys":["anchor3:240","magnet3:70"],"next":72,"cleaners":4,"turtles":2},{"n":20,"t0":786,"t1":841,"dur":47,"haul":141,"bonus":72,"coins":268,"after":46,"o2":78,"cargo":26,"used":23,"lim":"o2","anchor":3,"clean":[100,100,89,0],"buys":["speed5:72","cleaner5:72","cargo7:78"],"next":82,"cleaners":5,"turtles":2},{"n":21,"t0":841,"t1":887,"dur":39,"haul":221,"bonus":183,"coins":450,"after":2,"o2":78,"cargo":29,"used":28,"lim":"o2","anchor":3,"clean":[100,100,100,27],"buys":["oxygen7:82","speed6:90","magnet4:90","cleaner6:90","cargo8:96"],"next":100,"cleaners":6,"turtles":2},{"n":22,"t0":887,"t1":933,"dur":38,"haul":242,"bonus":149,"coins":393,"after":53,"o2":86,"cargo":32,"used":32,"lim":"cargo","anchor":3,"clean":[100,100,100,71],"buys":["oxygen8:100","magnet5:110","magnet6:130"],"next":null,"cleaners":6,"turtles":3},{"n":23,"t0":933,"t1":982,"dur":38,"haul":103,"bonus":279,"coins":435,"after":435,"o2":94,"cargo":32,"used":15,"lim":"end","anchor":3,"clean":[100,100,100,100],"buys":[],"next":null,"cleaners":6,"turtles":3}];const ADS=[{"n":1,"t0":0,"t1":31,"dur":23,"haul":5,"bonus":0,"coins":5,"after":5,"o2":30,"cargo":8,"used":5,"lim":"o2","anchor":0,"clean":[8,0,0,0],"buys":["cargo1▶"],"next":16,"cleaners":0,"turtles":0},{"n":2,"t0":31,"t1":63,"dur":24,"haul":6,"bonus":10,"coins":21,"after":5,"o2":30,"cargo":11,"used":5,"lim":"o2","anchor":0,"clean":[15,0,0,0],"buys":["oxygen1:16"],"next":18,"cleaners":0,"turtles":0},{"n":3,"t0":63,"t1":102,"dur":29,"haul":10,"bonus":0,"coins":15,"after":15,"o2":38,"cargo":11,"used":6,"lim":"o2","anchor":0,"clean":[24,0,0,0],"buys":[],"next":18,"cleaners":0,"turtles":0},{"n":4,"t0":102,"t1":141,"dur":30,"haul":8,"bonus":18,"coins":41,"after":3,"o2":38,"cargo":11,"used":6,"lim":"o2","anchor":0,"clean":[33,0,0,0],"buys":["cargo2:18","speed1:20"],"next":20,"cleaners":0,"turtles":0},{"n":5,"t0":141,"t1":181,"dur":29,"haul":15,"bonus":0,"coins":18,"after":18,"o2":38,"cargo":14,"used":6,"lim":"o2","anchor":0,"clean":[42,0,0,0],"buys":["cleaner1▶"],"next":22,"cleaners":1,"turtles":0},{"n":6,"t0":181,"t1":217,"dur":25,"haul":11,"bonus":26,"coins":55,"after":7,"o2":38,"cargo":14,"used":5,"lim":"o2","anchor":0,"clean":[50,0,0,0],"buys":["oxygen2:22","cargo3:26"],"next":30,"cleaners":1,"turtles":0},{"n":7,"t0":217,"t1":260,"dur":31,"haul":17,"bonus":0,"coins":24,"after":24,"o2":46,"cargo":17,"used":7,"lim":"o2","anchor":0,"clean":[61,0,0,0],"buys":[],"next":30,"cleaners":1,"turtles":0},{"n":8,"t0":260,"t1":305,"dur":33,"haul":19,"bonus":0,"coins":43,"after":13,"o2":46,"cargo":17,"used":6,"lim":"o2","anchor":0,"clean":[70,0,0,0],"buys":["oxygen3:30","speed2▶"],"next":30,"cleaners":1,"turtles":0},{"n":9,"t0":305,"t1":356,"dur":39,"haul":26,"bonus":34,"coins":73,"after":13,"o2":54,"cargo":17,"used":9,"lim":"o2","anchor":1,"clean":[83,0,0,0],"buys":["anchor1:60"],"next":30,"cleaners":1,"turtles":0},{"n":10,"t0":356,"t1":409,"dur":46,"haul":40,"bonus":0,"coins":53,"after":23,"o2":54,"cargo":17,"used":12,"lim":"o2","anchor":1,"clean":[97,0,0,0],"buys":["cleaner2:30"],"next":36,"cleaners":2,"turtles":0},{"n":11,"t0":409,"t1":454,"dur":39,"haul":36,"bonus":32,"coins":91,"after":15,"o2":54,"cargo":17,"used":13,"lim":"o2","anchor":1,"clean":[100,15,0,0],"buys":["cargo4:36","oxygen4:40","magnet1▶"],"next":42,"cleaners":2,"turtles":0},{"n":12,"t0":454,"t1":503,"dur":41,"haul":61,"bonus":126,"coins":202,"after":18,"o2":62,"cargo":20,"used":20,"lim":"cargo","anchor":1,"clean":[100,39,0,0],"buys":["speed3:42","cleaner3:42","cargo5:48","oxygen5:52"],"next":55,"cleaners":3,"turtles":2},{"n":13,"t0":503,"t1":560,"dur":47,"haul":106,"bonus":57,"coins":181,"after":51,"o2":70,"cargo":23,"used":23,"lim":"cargo","anchor":2,"clean":[100,68,0,0],"buys":["anchor2:130"],"next":55,"cleaners":3,"turtles":2},{"n":14,"t0":560,"t1":615,"dur":49,"haul":96,"bonus":48,"coins":195,"after":28,"o2":70,"cargo":23,"used":22,"lim":"o2","anchor":2,"clean":[100,96,0,0],"buys":["magnet2:55","speed4:56","cleaner4:56","cargo6▶"],"next":66,"cleaners":4,"turtles":2},{"n":15,"t0":615,"t1":664,"dur":42,"haul":133,"bonus":128,"coins":289,"after":9,"o2":70,"cargo":26,"used":26,"lim":"cargo","anchor":2,"clean":[100,100,27,0],"buys":["oxygen6:66","magnet3:70","speed5:72","cleaner5:72"],"next":78,"cleaners":5,"turtles":2},{"n":16,"t0":664,"t1":713,"dur":41,"haul":146,"bonus":158,"coins":313,"after":73,"o2":78,"cargo":26,"used":26,"lim":"cargo","anchor":3,"clean":[100,100,58,0],"buys":["anchor3:240"],"next":78,"cleaners":5,"turtles":2},{"n":17,"t0":713,"t1":766,"dur":46,"haul":168,"bonus":72,"coins":313,"after":63,"o2":78,"cargo":26,"used":26,"lim":"cargo","anchor":3,"clean":[100,100,92,0],"buys":["cargo7:78","oxygen7:82","speed6:90","magnet4▶"],"next":90,"cleaners":5,"turtles":2},{"n":18,"t0":766,"t1":811,"dur":39,"haul":210,"bonus":213,"coins":486,"after":90,"o2":86,"cargo":29,"used":29,"lim":"cargo","anchor":3,"clean":[100,100,100,33],"buys":["cleaner6:90","cargo8:96","oxygen8:100","magnet5:110"],"next":130,"cleaners":6,"turtles":3},{"n":19,"t0":811,"t1":858,"dur":39,"haul":254,"bonus":215,"coins":559,"after":429,"o2":94,"cargo":32,"used":32,"lim":"cargo","anchor":3,"clean":[100,100,100,80],"buys":["magnet6:130"],"next":null,"cleaners":6,"turtles":3},{"n":20,"t0":858,"t1":898,"dur":29,"haul":79,"bonus":183,"coins":691,"after":691,"o2":94,"cargo":32,"used":11,"lim":"end","anchor":3,"clean":[100,100,100,100],"buys":[],"next":null,"cleaners":6,"turtles":3}];
+</script>
+<script>
+const NS='http://www.w3.org/2000/svg';
+const tt=document.getElementById('tt');
+const mmss=s=>`${Math.floor(s/60)}:${String(Math.round(s%60)).padStart(2,'0')}`;
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent&&parent.appendChild(e);return e}
+function showTip(ev,html){tt.innerHTML=html;tt.style.display='block';const x=Math.min(ev.clientX+14,innerWidth-tt.offsetWidth-8);tt.style.left=x+'px';tt.style.top=(ev.clientY+14)+'px'}
+function hideTip(){tt.style.display='none'}
+const TMAX=Math.ceil(Math.max(NOADS.at(-1).t1,ADS.at(-1).t1)/60);
+
+/** Каркас: вісь часу (хв) знизу, y — лінійна. */
+function frame(id,{h=240,yMax,yTicks,yFmt=v=>v,ml=40}){
+  const W=940,H=h,mt=8,mb=26,mr=12;
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,role:'img'},null);
+  document.getElementById(id).appendChild(svg);
+  const x=m=>ml+(m/TMAX)*(W-ml-mr), y=v=>mt+(1-v/yMax)*(H-mt-mb);
+  for(const v of yTicks){el('line',{x1:ml,x2:W-mr,y1:y(v),y2:y(v),stroke:'var(--grid)'},svg);const t=el('text',{x:ml-6,y:y(v)+4,'text-anchor':'end'},svg);t.textContent=yFmt(v)}
+  for(let m=0;m<=TMAX;m+=2){const t=el('text',{x:x(m),y:H-8,'text-anchor':'middle'},svg);t.textContent=m+(m===TMAX?' хв':'')}
+  el('line',{x1:ml,x2:W-mr,y1:y(0),y2:y(0),stroke:'var(--ink2)'},svg);
+  return {svg,x,y,W,H,ml,mr,mt,mb};
+}
+function line(f,pts,color,dash){el('path',{d:pts.map((p,i)=>(i?'L':'M')+f.x(p[0])+','+f.y(p[1])).join(''),fill:'none',stroke:color,'stroke-width':2,'stroke-linejoin':'round','stroke-dasharray':dash||''},f.svg)}
+function dots(f,pts,color,tip){for(const p of pts){const c=el('circle',{cx:f.x(p[0]),cy:f.y(p[1]),r:4,fill:color,stroke:'var(--surface)','stroke-width':2},f.svg);const hit=el('circle',{cx:f.x(p[0]),cy:f.y(p[1]),r:10,fill:'transparent'},f.svg);hit.addEventListener('mousemove',e=>showTip(e,tip(p)));hit.addEventListener('mouseleave',hideTip)}}
+function label(f,xm,v,text,color,anchor='start',dy=-8){const t=el('text',{x:f.x(xm)+(anchor==='start'?6:-6),y:f.y(v)+dy,'text-anchor':anchor,style:`fill:${color||'var(--ink)'};font-weight:600`},f.svg);t.textContent=text}
+const buysTxt=d=>d.buys.length?d.buys.map(b=>b.replace(/:\d+$/,m=>' '+m.slice(1)+'💰')).join(', '):'—';
+
+// ---------- KPI ----------
+const firstBuy=r=>r.find(d=>d.buys.length);
+const nBuys=r=>r.reduce((s,d)=>s+d.buys.length,0);
+const band0=NOADS.find(d=>d.clean[0]>=100);
+const k=[
+  [mmss(NOADS.at(-1).t1),'Бухта без реклами ('+NOADS.length+' пірнань)'],
+  [mmss(firstBuy(NOADS).t1),'перша покупка без реклами (3-тє пірнання)'],
+  [mmss(band0.t1),'на Мілині — '+Math.round(band0.t1/NOADS.at(-1).t1*100)+'% часу Бухти'],
+  [nBuys(NOADS),'покупок; з них '+NOADS.filter(d=>d.buys.length>=3).length+' пачки по 3–5'],
+  [NOADS.at(-1).after+' 💰','лишок без реклами → '+ADS.at(-1).after+' 💰 з рекламою'],
+];
+document.getElementById('kpis').innerHTML=k.map(([b,s])=>`<div class="kpi"><b>${b}</b><span>${s}</span></div>`).join('');
+
+// ---------- 1. пірнань на покупку ----------
+{
+  const ratio=r=>r.filter(d=>d.next).map(d=>[d.t1/60,Math.min(5,d.next/d.haul),d]);
+  const f=frame('c1',{yMax:5,yTicks:[0,1,2,3,4,5],yFmt:v=>v+'×'});
+  el('rect',{x:f.ml,width:f.W-f.ml-f.mr,y:f.y(1.5),height:f.y(0.7)-f.y(1.5),fill:'var(--band)'},f.svg);
+  label(f,TMAX,1.5,'ціль 0.7–1.5','var(--ink2)','end',14);
+  const tip=p=>`<b>Пірнання ${p[2].n}</b> · ${mmss(p[2].t1)}<br>Дохід ${p[2].haul} 💰 (+${p[2].bonus} бонус)<br>Наступна ціна ${p[2].next} 💰 → <b>${(p[2].next/p[2].haul).toFixed(1)} пірнання</b><br>Куплено: ${buysTxt(p[2])}`;
+  const a=ratio(NOADS),b=ratio(ADS);
+  line(f,b,'var(--s2)');line(f,a,'var(--s1)');
+  dots(f,b,'var(--s2)',tip);dots(f,a,'var(--s1)',tip);
+  label(f,1.2,4.6,'старт: 2.8–4 пірнання на покупку','var(--ink)','start',4);
+  const last=a.at(-1);label(f,last[0],last[1],'кінець: 0.4 — купується все одразу','var(--ink)','end',-18);
+}
+
+// ---------- 2. дохід і ціна ----------
+{
+  const f=frame('c2',{yMax:500,yTicks:[0,100,200,300,400,500]});
+  const bw=(f.x(TMAX)-f.x(0))/NOADS.length*0.55;
+  for(const d of NOADS){
+    const cx=f.x((d.t0+d.t1)/120), y0=f.y(0), yh=f.y(d.haul), yb=f.y(d.haul+d.bonus);
+    el('rect',{x:cx-bw/2,y:yh,width:bw,height:Math.max(0,y0-yh),fill:'var(--s1)',rx:2},f.svg);
+    if(d.bonus)el('rect',{x:cx-bw/2,y:yb,width:bw,height:Math.max(0,yh-yb-2),fill:'var(--s3)',rx:2},f.svg);
+    const hit=el('rect',{x:cx-bw,y:f.mt,width:bw*2,height:y0-f.mt,fill:'transparent'},f.svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>Пірнання ${d.n}</b> · ${mmss(d.t0)}–${mmss(d.t1)}<br>Сміття ${d.haul} 💰, бонуси ${d.bonus} 💰<br>Наступна ціна: ${d.next??'—'} 💰<br>Куплено: ${buysTxt(d)}`));
+    hit.addEventListener('mouseleave',hideTip);
+  }
+  const p=NOADS.filter(d=>d.next).map(d=>[d.t1/60,d.next]);
+  line(f,p,'var(--ink)','5 4');
+  label(f,p[0][0],p[0][1]+30,'ціна 14 → 100 (×7)','var(--ink)');
+  label(f,NOADS.at(-3).t1/60,NOADS.at(-3).haul+NOADS.at(-3).bonus,'дохід 5 → 240+ (×48)','var(--ink)','end',-6);
+}
+
+// ---------- 3. чистота ----------
+{
+  const f=frame('c3',{yMax:100,yTicks:[0,25,50,75,100],yFmt:v=>v+'%'});
+  const cols=['var(--s1)','var(--s2)','var(--s3)','var(--s4)'];
+  const names=['Мілина','Рифи','Схил','Глибина'];
+  for(let b=0;b<4;b++){
+    const pts=[[0,0],...NOADS.map(d=>[d.t1/60,d.clean[b],d])];
+    line(f,pts,cols[b]);
+  }
+  let prev=0;
+  for(const d of NOADS){ if(d.anchor>prev){prev=d.anchor;const cx=f.x(d.t1/60),cy=f.y(100)+0;el('path',{d:`M${cx},${cy-7}L${cx+7},${cy}L${cx},${cy+7}L${cx-7},${cy}Z`,fill:'var(--ink)',stroke:'var(--surface)','stroke-width':2},f.svg);const t=el('text',{x:cx,y:cy-12,'text-anchor':'middle',style:'fill:var(--ink);font-weight:600'},f.svg);t.textContent='якір '+d.anchor+' · '+mmss(d.t1)} }
+  // підписи фаз
+  const ends=[0,1,2,3].map(b=>NOADS.find(d=>d.clean[b]>=100).t1/60);
+  const starts=[0,...[1,2,3].map(b=>NOADS.find(d=>d.clean[b]>0).t0/60)];
+  for(let b=0;b<4;b++){const m=(ends[b]-starts[b]);const t=el('text',{x:f.x((starts[b]+ends[b])/2),y:f.y(8),'text-anchor':'middle',style:`fill:var(--ink)`},f.svg);t.textContent=names[b]+' '+m.toFixed(1)+' хв'}
+}
+
+// ---------- 4. мішок ----------
+{
+  const f=frame('c4',{h:200,yMax:35,yTicks:[0,10,20,30]});
+  const bw=(f.x(TMAX)-f.x(0))/NOADS.length*0.55;
+  for(const d of NOADS){
+    const cx=f.x((d.t0+d.t1)/120);
+    el('rect',{x:cx-bw/2,y:f.y(d.cargo),width:bw,height:f.y(0)-f.y(d.cargo),fill:'none',stroke:'var(--ink2)','stroke-dasharray':'2 2',rx:2},f.svg);
+    el('rect',{x:cx-bw/2,y:f.y(d.used),width:bw,height:f.y(0)-f.y(d.used),fill:d.lim==='cargo'?'var(--s2)':'var(--s1)',rx:2},f.svg);
+    const hit=el('rect',{x:cx-bw,y:f.mt,width:bw*2,height:f.y(0)-f.mt,fill:'transparent'},f.svg);
+    hit.addEventListener('mousemove',e=>showTip(e,`<b>Пірнання ${d.n}</b><br>Мішок ${d.used}/${d.cargo}, кисень ${d.o2} с<br>Обмежив: ${d.lim==='cargo'?'мішок':d.lim==='o2'?'кисень':'сміття скінчилось'}`));
+    hit.addEventListener('mouseleave',hideTip);
+  }
+  label(f,0.2,30,'перші 7 хв мішок заповнений на третину — 3 рівні мішка куплені марно','var(--ink)','start',0);
+}
+
+// ---------- 5. покупки ----------
+{
+  const W=940,H=110,ml=90,mr=12;
+  const svg=el('svg',{viewBox:`0 0 ${W} ${H}`},null);document.getElementById('c5').appendChild(svg);
+  const x=m=>ml+(m/TMAX)*(W-ml-mr);
+  const rows=[[NOADS,'без реклами','var(--s1)',28],[ADS,'з рекламою','var(--s2)',62]];
+  for(const [r,name,col,y] of rows){
+    const t=el('text',{x:ml-8,y:y+4,'text-anchor':'end'},svg);t.textContent=name;
+    el('line',{x1:ml,x2:W-mr,y1:y,y2:y,stroke:'var(--grid)'},svg);
+    for(const d of r){d.buys.forEach((b,i)=>{
+      const cx=x(d.t1/60), cy=y-(i-(d.buys.length-1)/2)*7;
+      el('circle',{cx,cy,r:b.includes('▶')?5:3.5,fill:b.includes('▶')?'var(--surface)':col,stroke:col,'stroke-width':2},svg);
+    });
+      if(d.buys.length){const hit=el('circle',{cx:x(d.t1/60),cy:y,r:12,fill:'transparent'},svg);hit.addEventListener('mousemove',e=>showTip(e,`<b>${mmss(d.t1)}</b> · ${name}<br>${buysTxt(d)}`));hit.addEventListener('mouseleave',hideTip)}
+    }
+  }
+  for(let m=0;m<=TMAX;m+=2){const t=el('text',{x:x(m),y:H-6,'text-anchor':'middle'},svg);t.textContent=m+(m===TMAX?' хв':'')}
+}
+
+// ---------- таблиця ----------
+document.getElementById('tbl').innerHTML='<table><tr><th>#</th><th>кінець</th><th>сміття</th><th>бонус</th><th>монет</th><th>кисень</th><th>мішок</th><th>чистота</th><th>наст. ціна</th><th>куплено</th></tr>'+
+  NOADS.map(d=>`<tr><td>${d.n}</td><td>${mmss(d.t1)}</td><td>${d.haul}</td><td>${d.bonus}</td><td>${d.after}</td><td>${d.o2}</td><td>${d.used}/${d.cargo}</td><td>${d.clean.join('/')}</td><td>${d.next??'—'}</td><td>${buysTxt(d)}</td></tr>`).join('')+'</table>';
+</script>
+</body>
+</html>

@@ -7,3 +7,6 @@ blender/out/
 .dev.vars
 art/raw/
 art/final/
+.shots/
+# Відео-прев'ю для CrazyGames — великі, тримаємо поза репозиторієм (src/trailer.ts пише їх сюди)
+art/crazygames/*.mp4

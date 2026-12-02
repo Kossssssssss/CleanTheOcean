@@ -12,6 +12,10 @@ body {
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
+  /* Жест пальцем — лише для гри: без прокрутки, оновлення сторінки й «назад» свайпом убік
+     (у вкладці, відкритій з месенджера, «назад» закриває гру) */
+  touch-action: none;
+  overscroll-behavior: none;
 }
 #app,
 canvas {
@@ -105,6 +109,55 @@ canvas {
   to {
     opacity: 0.5;
   }
+}
+/* Кисень над головою водолаза: важливо, а погляд гравця — на водолазі, не в кутку екрана */
+.o2-head {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  will-change: transform;
+}
+.o2-head.on {
+  opacity: 1;
+}
+.o2-head .gi {
+  font-size: 18px;
+  filter: drop-shadow(0 0 1px rgba(0, 18, 30, 0.9)) drop-shadow(0 1px 2px rgba(0, 18, 30, 0.7));
+}
+.o2h-bar {
+  position: relative;
+  width: 68px;
+  height: 10px;
+  border-radius: 5px;
+  background: rgba(0, 20, 34, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 4px rgba(0, 12, 24, 0.4);
+  overflow: hidden;
+}
+.o2h-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #4fd1ff, #8ff5ff);
+  transform-origin: left;
+}
+.o2-head.mid .o2h-fill {
+  background: linear-gradient(90deg, #ffb547, #ffe08a);
+}
+.o2-head.low .o2h-bar {
+  border-color: #ffd0c8;
+}
+.o2-head.low .o2h-fill {
+  background: linear-gradient(90deg, #ff4d4d, #ff9a76);
+  animation: pulse 0.4s infinite alternate;
+}
+.o2-head.low .gi {
+  color: #ff8a7a;
+  animation: pulse 0.4s infinite alternate;
 }
 .stats {
   display: flex;
@@ -273,15 +326,6 @@ button.icon {
 .coins {
   display: inline-block;
 }
-.coins.bump {
-  animation: bump 0.3s ease-out;
-}
-@keyframes bump {
-  40% {
-    transform: scale(1.25);
-    color: #ffd166;
-  }
-}
 .zone {
   display: flex;
   flex-direction: column;
@@ -433,7 +477,24 @@ button.icon {
 .shop.on {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+/* Дотики ловлять лише кнопки — проміжки між ними пропускають до гри (джойстик, камера) */
+.shop.on button {
   pointer-events: auto;
+}
+/* Телефон: магазин праворуч від джойстика, щоб не перекривати його (джойстик — src/input.ts, layout()) */
+@media (pointer: coarse) {
+  .shop {
+    left: 200px;
+    right: 12px;
+    width: auto;
+    max-width: 720px;
+    margin: 0 auto;
+    transform: translateY(20px);
+  }
+  .shop.on {
+    transform: none;
+  }
 }
 .tabs {
   display: flex;
@@ -521,10 +582,8 @@ button.icon {
   line-height: 1.25;
   color: var(--txt-dim);
   min-height: 2.5em;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 /* Ціна — кнопка на всю ширину внизу картки. Усі стани однакової висоти: іконка й текст по центру */
 .card em {
@@ -659,12 +718,36 @@ button.icon {
   width: min(640px, 94%);
   max-height: 88%;
   overflow-y: auto;
+  touch-action: pan-x pan-y; /* панель гортається (на повернутому телефоні — свайпом убік) */
+  overscroll-behavior: contain;
   padding: 20px;
   border-radius: 20px;
   border: var(--glass-border);
   background: linear-gradient(180deg, rgba(12, 52, 76, 0.97), rgba(4, 28, 44, 0.97));
   box-shadow: 0 16px 40px rgba(0, 8, 16, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   text-shadow: none;
+}
+/* тонкий скролбар у кольорі акценту; трек відступає від заокруглених кутів */
+.panel::-webkit-scrollbar {
+  width: 6px;
+}
+.panel::-webkit-scrollbar-track {
+  margin: 16px 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.panel::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgba(127, 240, 255, 0.55), rgba(127, 240, 255, 0.3));
+}
+.panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(127, 240, 255, 0.75);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .panel {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(127, 240, 255, 0.45) transparent;
+  }
 }
 .panel h2 {
   margin: 0;
@@ -835,6 +918,92 @@ button.icon {
   flex-wrap: wrap;
 }
 
+/* ---------- налаштування й довідка ---------- */
+.set-panel {
+  width: min(440px, 94%);
+  padding: 16px 18px 18px;
+}
+.set-panel .head {
+  margin-bottom: 10px;
+}
+.set-panel h3 {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7ff0ff;
+}
+.sliders {
+  display: grid;
+  gap: 8px;
+}
+.srow {
+  display: grid;
+  grid-template-columns: minmax(90px, 38%) 1fr 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.srow output {
+  text-align: right;
+  font-size: 12px;
+  color: var(--txt-dim);
+  font-variant-numeric: tabular-nums;
+}
+.srow input {
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  accent-color: #7ff0ff;
+  touch-action: none; /* на телефоні тягнемо повзунок, а не гортаємо панель */
+  cursor: pointer;
+}
+.hrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--txt-dim);
+}
+.hrow + .hrow {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.hrow b {
+  color: #fff;
+  font-weight: 800;
+}
+.hic {
+  flex: 0 0 64px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  color: #7ff0ff;
+  font-size: 22px;
+}
+.hic .ic {
+  width: 24px;
+  height: 24px;
+}
+.hrow .gi.emo-i {
+  color: #7ff0ff;
+}
+.short .set-panel {
+  padding: 12px 14px 14px;
+}
+.short .set-panel h3 {
+  margin-top: 10px;
+}
+.short .hrow {
+  padding: 3px 0;
+  font-size: 12px;
+}
+
 /* ---------- ефекти ---------- */
 .flash {
   position: absolute;
@@ -857,30 +1026,104 @@ button.icon {
   bottom: 150px;
 }
 
-/* Телефон і низьке вікно: компактний магазин — опис в один рядок, дрібніші крапки рівнів */
-@media (max-height: 480px) {
-  .tabs button {
-    padding: 3px 12px;
-    font-size: 12px;
-  }
-  .card {
-    gap: 2px;
-    padding: 5px 4px;
-  }
-  .card b {
-    font-size: 13px;
-  }
-  .card small {
-    min-height: 0;
-    -webkit-line-clamp: 1;
-  }
-  .card em {
-    height: 26px;
-  }
-  .pips i {
-    width: 5px;
-    height: 5px;
-  }
+/* Телефон і низьке вікно: компактний магазин — опис в один рядок, дрібніші крапки рівнів.
+   Клас .short ставить view.ts за висотою гри: на повернутому телефоні медіазапит бачив би висоту екрана */
+.short .tabs button {
+  padding: 3px 12px;
+  font-size: 12px;
+}
+.short .tabs {
+  gap: 4px;
+}
+.short .tabs button > .gi {
+  font-size: 13px;
+}
+.short .shop {
+  bottom: 6px;
+  gap: 4px;
+}
+.short .cards {
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 124px));
+  gap: 6px;
+}
+/* Іконка — поруч із назвою, а не окремим рядком: картка нижча й не закриває гру.
+   Назва й умова відкриття — до двох рядків, довше обрізається трикрапкою */
+.short .card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'ic t' 'p p' 's s' 'e e';
+  grid-template-rows: auto auto auto 1fr;
+  align-items: center;
+  column-gap: 5px;
+  row-gap: 3px;
+  padding: 6px 6px 6px;
+  border-radius: 14px;
+}
+.short .card > .gi {
+  grid-area: ic;
+  font-size: 18px;
+}
+.short .card b {
+  grid-area: t;
+  font-size: 12.5px;
+  line-height: 1.12;
+  text-align: left;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.short .card.long b {
+  font-size: 10.5px;
+}
+.short .card > b:first-child {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+.short .card .pips {
+  grid-area: p;
+}
+.short .card small {
+  grid-area: s;
+  min-height: 0;
+  font-size: 10.5px;
+}
+.short .card em {
+  grid-area: e;
+  align-self: end;
+  height: 26px;
+  font-size: 13px;
+}
+.short .card.locked em {
+  height: auto;
+  min-height: 26px;
+  padding: 1px 2px;
+  font-size: 10px;
+  line-height: 1.12;
+}
+.short .card.locked em > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+.short .card em > .gi {
+  font-size: 13px;
+}
+.short .pips i {
+  width: 5px;
+  height: 5px;
+}
+/* Верхня панель — без збільшення; кисень і так видно над водолазом */
+.short .top,
+.short .zone {
+  zoom: 1;
+}
+.short .o2 {
+  flex-basis: 200px;
+  height: 20px;
 }
 
 /* ---------- туторіал (src/coach.ts) ---------- */
@@ -903,10 +1146,9 @@ button.icon {
   padding: 8px 20px 8px 8px;
   border-radius: 18px;
   border: 1px solid rgba(160, 235, 255, 0.28);
-  background: linear-gradient(180deg, rgba(12, 52, 76, 0.82), rgba(4, 26, 42, 0.82));
+  /* Без backdrop-filter: розмиття над WebGL-кадром перераховується щокадру й на телефоні з'їдало FPS */
+  background: linear-gradient(180deg, rgba(12, 52, 76, 0.9), rgba(4, 26, 42, 0.9));
   box-shadow: 0 10px 30px rgba(0, 12, 24, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   text-shadow: var(--ts-soft);
   opacity: 0;
   transform: translateY(-12px) scale(0.96);
@@ -1444,10 +1686,6 @@ kbd.down {
   outline-offset: 3px;
   animation: coach-focus 1.2s ease-in-out infinite;
 }
-/* У лічильника монет своя анімація (bump) — пульс додаємо до неї, а не замість */
-.coins.bump.coach-focus {
-  animation: bump 0.3s ease-out, coach-focus 1.2s ease-in-out infinite;
-}
 @keyframes coach-focus {
   50% {
     outline-color: rgba(127, 240, 255, 0.35);
@@ -1455,23 +1693,21 @@ kbd.down {
   }
 }
 
-/* Телефон і низьке вікно: компактніше */
-@media (max-height: 480px) {
-  .coach-card {
-    min-height: 48px;
-    padding: 6px 16px 6px 6px;
-    gap: 10px;
-  }
-  .coach-text {
-    font-size: 15px;
-  }
-  .coach-sub {
-    font-size: 12px;
-  }
-  .coach-icon {
-    min-width: 34px;
-    min-height: 34px;
-  }
+/* Телефон і низьке вікно (.short — див. вище): компактніше */
+.short .coach-card {
+  min-height: 48px;
+  padding: 6px 16px 6px 6px;
+  gap: 10px;
+}
+.short .coach-text {
+  font-size: 15px;
+}
+.short .coach-sub {
+  font-size: 12px;
+}
+.short .coach-icon {
+  min-width: 34px;
+  min-height: 34px;
 }
 
 /* Арабська: макет лишається зліва направо, а напрям кожного рядка тексту браузер визначає за його вмістом */
@@ -1487,6 +1723,8 @@ kbd.down {
 .panel h2,
 .panel p,
 .entry b,
-.entry small {
+.entry small,
+.hrow > span:last-child,
+.srow > span {
   unicode-bidi: plaintext;
 }

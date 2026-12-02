@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { WORLD, CLEANERS, TURTLE, DOLPHIN, NETS, clamp } from './config';
+import { WORLD, CLEANERS, TURTLE, SEAL, DOLPHIN, NETS, clamp } from './config';
 import { heightAt } from './world';
 import { model } from './assets';
-import { modelMaterial } from './water';
+import { bendScale, modelMaterial } from './water';
 import type { TrashField, TrashItem } from './trash';
 
 interface Mover {
@@ -10,6 +10,8 @@ interface Mover {
   vel: THREE.Vector3;
   yaw: number;
   pitch: number;
+  /** Вигин тіла на повороті, −1…1 (див. bendScale у water.ts). */
+  bend: number;
 }
 
 interface Cleaner extends Mover {
@@ -60,7 +62,7 @@ function wrapAngle(a: number): number {
 }
 
 function mover(at: THREE.Vector3): Mover {
-  return { pos: at.clone(), vel: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  return { pos: at.clone(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, bend: 0 };
 }
 
 /** Плавно веде до цілі; toVel — швидкість цілі, якщо вона сама рухається. Повертає відстань до цілі. */
@@ -81,22 +83,37 @@ function steer(m: Mover, to: THREE.Vector3, maxSpeed: number, dt: number, accel 
   const floor = heightAt(m.pos.x, m.pos.z);
   m.pos.y = clamp(m.pos.y, floor + 0.35, WORLD.surfaceY - 0.3);
   const h = Math.hypot(m.vel.x, m.vel.z);
-  if (h > 0.15) m.yaw += wrapAngle(Math.atan2(m.vel.x, m.vel.z) - m.yaw) * Math.min(1, dt * 8);
+  const turn = h > 0.15 ? wrapAngle(Math.atan2(m.vel.x, m.vel.z) - m.yaw) * Math.min(1, dt * 8) : 0;
+  m.yaw += turn;
+  m.bend += (clamp((turn / Math.max(dt, 1e-3)) * 0.3, -1, 1) - m.bend) * (1 - Math.exp(-dt * 6));
   m.pitch = clamp(-Math.atan2(m.vel.y, Math.max(h, 0.001)), -0.6, 0.6) * Math.min(1, h);
   return d;
 }
 
-/** Помічники: риби-прибиральники, черепахи-вантажники і дельфін-буксир. */
+/** Вантажник (черепаха чи тюлень): сам возить сміття до кошика. */
+interface HaulerKind {
+  list: Turtle[];
+  mesh: THREE.InstancedMesh;
+  stats: { speed: number; range: number };
+  scale: number;
+  /** Як сильно гойдається вбік на ходу. */
+  roll: number;
+}
+
+/** Помічники: риби-прибиральники, черепахи й тюлені-вантажники і дельфін-буксир. */
 export class Helpers {
   towing = false;
   towCooldown = 0;
   private readonly cleaners: Cleaner[] = [];
   private readonly turtles: Turtle[] = [];
+  private readonly seals: Turtle[] = [];
   private dolphin: Mover | null = null;
   /** 0…1 — дельфін підплив під водолаза (буксир). */
   private ride = 0;
   private readonly cleanerMesh: THREE.InstancedMesh;
   private readonly turtleMesh: THREE.InstancedMesh;
+  private readonly sealMesh: THREE.InstancedMesh;
+  private readonly haulers: HaulerKind[];
   private readonly dolphinMesh: THREE.Mesh;
   private readonly d = new THREE.Object3D();
   private t = 0;
@@ -113,14 +130,25 @@ export class Helpers {
     this.turtleMesh = new THREE.InstancedMesh(model('turtle'), modelMaterial({ caustics: true, swim: 'flap', amp: 0.18, freq: 2.6, len: 0.5, x0: 0.4 }), NETS.length);
     this.turtleMesh.count = 0;
     this.turtleMesh.frustumCulled = false;
+    this.sealMesh = new THREE.InstancedMesh(model('seal'), modelMaterial({ caustics: true, swim: 'body', amp: 0.18, freq: 6, len: 0.9 }), NETS.length);
+    this.sealMesh.count = 0;
+    this.sealMesh.frustumCulled = false;
+    this.haulers = [
+      { list: this.turtles, mesh: this.turtleMesh, stats: TURTLE, scale: 1, roll: 0.12 },
+      { list: this.seals, mesh: this.sealMesh, stats: SEAL, scale: 0.85, roll: 0.05 },
+    ];
     this.dolphinMesh = new THREE.Mesh(model('dolphin'), modelMaterial({ caustics: true, swim: 'body', amp: 0.14, freq: 5, len: 1.35 }));
     this.dolphinMesh.visible = false;
     this.dolphinMesh.rotation.order = 'YXZ';
-    scene.add(this.cleanerMesh, this.turtleMesh, this.dolphinMesh);
+    scene.add(this.cleanerMesh, this.turtleMesh, this.sealMesh, this.dolphinMesh);
   }
 
   get turtleCount(): number {
     return this.turtles.length;
+  }
+
+  get sealCount(): number {
+    return this.seals.length;
   }
 
   get hasDolphin(): boolean {
@@ -142,6 +170,11 @@ export class Helpers {
     this.turtleMesh.count = this.turtles.length;
   }
 
+  addSeal(at: THREE.Vector3): void {
+    this.seals.push({ ...mover(at), state: 'idle', item: null, think: 1.5, wander: Math.random() * 6 });
+    this.sealMesh.count = this.seals.length;
+  }
+
   addDolphin(at: THREE.Vector3): void {
     this.dolphin = mover(at);
     this.dolphinMesh.visible = true;
@@ -160,7 +193,7 @@ export class Helpers {
   teleport(trash: TrashField, diver: THREE.Vector3, base: THREE.Vector3): void {
     this.dropCleaners(trash);
     for (const c of this.cleaners) c.pos.copy(diver).add(tmp.set(Math.random() - 0.5, 0.5, Math.random() - 0.5));
-    for (const tt of this.turtles) {
+    for (const tt of [...this.turtles, ...this.seals]) {
       if (tt.item) trash.release(tt.item);
       tt.item = null;
       tt.state = 'idle';
@@ -187,7 +220,7 @@ export class Helpers {
     this.t += dt;
     if (!this.towing && this.towCooldown > 0) this.towCooldown = Math.max(0, this.towCooldown - dt);
     this.updateCleaners(dt, ctx, out);
-    this.updateTurtles(dt, ctx, out);
+    for (const h of this.haulers) this.updateHaulers(dt, ctx, out, h);
     this.updateDolphin(dt, ctx);
   }
 
@@ -209,7 +242,7 @@ export class Helpers {
         c.think -= dt;
         if (ctx.active && free >= 1 && c.think <= 0) {
           c.think = 0.3 + Math.random() * 0.2;
-          const it = trash.nearestIdle(diver, CLEANERS.seekRadius, 1);
+          const it = trash.nearestIdle(diver, CLEANERS.seekRadius, 1, undefined, Infinity, -1, false, true);
           if (it) {
             trash.claim(it, true);
             free -= it.slots;
@@ -243,10 +276,10 @@ export class Helpers {
     if (n) this.cleanerMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private updateTurtles(dt: number, ctx: HelperCtx, out: HelperOut): void {
+  private updateHaulers(dt: number, ctx: HelperCtx, out: HelperOut, h: HaulerKind): void {
     const { base, trash } = ctx;
-    this.turtles.forEach((tt, i) => {
-      let speed = TURTLE.speed;
+    h.list.forEach((tt, i) => {
+      let speed = h.stats.speed;
       switch (tt.state) {
         case 'idle': {
           tt.wander += dt * 0.25;
@@ -255,7 +288,7 @@ export class Helpers {
           tt.think -= dt;
           if (tt.think <= 0) {
             tt.think = 0.6;
-            const it = trash.nearestIdle(tt.pos, Infinity, 2, base, TURTLE.range);
+            const it = trash.nearestIdle(tt.pos, Infinity, 2, base, h.stats.range);
             if (it) {
               trash.claim(it, false);
               tt.item = it;
@@ -290,10 +323,10 @@ export class Helpers {
           break;
       }
       steer(tt, target, speed, dt, 2.5);
-      const paddle = Math.sin(this.t * 3 + i) * 0.12;
-      this.write(this.turtleMesh, i, tt, 1, paddle);
+      const paddle = Math.sin(this.t * 3 + i) * h.roll;
+      this.write(h.mesh, i, tt, h.scale, paddle);
     });
-    if (this.turtles.length) this.turtleMesh.instanceMatrix.needsUpdate = true;
+    if (h.list.length) h.mesh.instanceMatrix.needsUpdate = true;
   }
 
   private updateDolphin(dt: number, ctx: HelperCtx): void {
@@ -321,14 +354,14 @@ export class Helpers {
     const k = this.ride * this.ride * (3 - 2 * this.ride);
     mesh.position.lerpVectors(dl.pos, seat.pos, k);
     mesh.quaternion.slerpQuaternions(swimQ, seat.quat, k);
-    mesh.scale.setScalar(DOLPHIN_SCALE);
+    mesh.scale.set(bendScale(DOLPHIN_SCALE, dl.bend * (1 - k)), DOLPHIN_SCALE, DOLPHIN_SCALE);
   }
 
   private write(mesh: THREE.InstancedMesh, i: number, m: Mover, scale: number, roll: number): void {
     const d = this.d;
     d.position.copy(m.pos);
     d.rotation.set(m.pitch, m.yaw, roll);
-    d.scale.setScalar(scale);
+    d.scale.set(bendScale(scale, m.bend), scale, scale);
     d.updateMatrix();
     mesh.setMatrixAt(i, d.matrix);
   }

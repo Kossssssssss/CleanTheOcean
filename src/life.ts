@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { WORLD, BAND_LEN, REGION, SPECIES, bandOf, clamp, type SpeciesDef, type SpeciesId } from './config';
 import { heightAt } from './world';
 import { glows, model } from './assets';
-import { modelMaterial, type PatchOpts } from './water';
+import { bendScale, modelMaterial, type PatchOpts } from './water';
 import { inWreck } from './wreck';
 import { CulledMesh } from './cull';
 import { clearOfRocks, footprint, rockTop } from './rocks';
@@ -111,6 +111,8 @@ interface Agent {
   prev: THREE.Vector3;
   pos: THREE.Vector3;
   first: boolean;
+  /** Вигин тіла на повороті, −1…1 (див. bendScale у water.ts). */
+  bend: number;
 }
 
 interface Fauna {
@@ -127,6 +129,8 @@ interface Fauna {
   flyIn: number;
   /** Коли остання риба пропливла пряму й можна вертатись на маршрут. */
   flyEnd: number;
+  /** Пряма, задана наперед (звільнений із сітки пливе від неї), або null — до центру маршруту. */
+  dir: { x: number; z: number; side: number } | null;
   /** Для каміння: найбільший радіус тіла і на скільки центр має бути вище за верх каменя. */
   r: number;
   below: number;
@@ -284,10 +288,11 @@ export class Life {
           prev: new THREE.Vector3(),
           pos: new THREE.Vector3(),
           first: true,
+          bend: 0,
         });
       }
     }
-    this.fauna.push({ def, mesh, agents, vis: 0, hidden: true, intro: -1, origin: new THREE.Vector3(), flyIn: 0, flyEnd: 0, r, below });
+    this.fauna.push({ def, mesh, agents, vis: 0, hidden: true, intro: -1, origin: new THREE.Vector3(), flyIn: 0, flyEnd: 0, dir: null, r, below });
   }
 
   /** Ламінарія на схилах і морська трава на мілині: брунатніють у брудній воді. */
@@ -384,8 +389,8 @@ export class Life {
   }
 
   /** Новий вид повернувся: зграя пропливає повз водолаза і пливе на свій маршрут. */
-  reveal(id: SpeciesId, diver: THREE.Vector3): void {
-    for (const f of this.fauna) if (f.def.id === id) this.flyby(f, diver);
+  reveal(id: SpeciesId, diver: THREE.Vector3, from?: THREE.Vector3): void {
+    for (const f of this.fauna) if (f.def.id === id) this.flyby(f, diver, from);
   }
 
   /** Зону очищено: усі її мешканці пропливають повз водолаза. */
@@ -393,9 +398,10 @@ export class Life {
     for (const f of this.fauna) if (f.def.band === band && f.vis >= 0.5 && f.intro < 0) this.flyby(f, diver);
   }
 
-  private flyby(f: Fauna, diver: THREE.Vector3): void {
+  private flyby(f: Fauna, diver: THREE.Vector3, from?: THREE.Vector3): void {
     const L = f.def.look!;
     f.origin.copy(diver);
+    f.dir = null;
     f.intro = 0;
     // Ще невидимі з'являються одразу на прямій; ті, що вже плавають, спершу підтягуються до неї
     f.flyIn = f.vis < 0.05 ? 0 : 1.5;
@@ -404,6 +410,17 @@ export class Life {
     else {
       const stagger = L.behavior === 'school' ? 0.4 * fb.v : (f.agents.length - 1) * fb.gap;
       f.flyEnd = (fb.back + fb.ahead + stagger) / fb.v;
+      if (from) {
+        // Звільнений із сітки: пряма починається там, де він висів, — тварина не зникає й не з'являється деінде
+        const a = f.agents[0];
+        f.origin.copy(from);
+        const d = (f.dir = this.flyDir(f, a));
+        const side = fb.side * d.side;
+        f.origin.set(from.x + d.x * fb.back + d.z * side, from.y - fb.h, from.z + d.z * fb.back - d.x * side);
+        f.flyIn = 0;
+        f.vis = 0.71; // ease(0.71) ≈ 0.8 — розмір у сітці; далі плавно доростає до свого
+        a.yaw = Math.atan2(d.x, d.z);
+      }
     }
   }
 
@@ -443,6 +460,7 @@ export class Life {
    * Повертає одиничний вектор у dir (x, z) і бік (±1), з якого група пропливає повз.
    */
   private flyDir(f: Fauna, a: Agent): { x: number; z: number; side: number } {
+    if (f.dir) return f.dir;
     let x = a.path.cx - f.origin.x;
     let z = a.path.cz - f.origin.z;
     let len = Math.hypot(x, z);
@@ -538,7 +556,9 @@ export class Life {
         }
         const v = this.v.subVectors(pos, a.prev);
         const h = Math.hypot(v.x, v.z);
-        if (h > 1e-5) a.yaw += wrapAngle(Math.atan2(v.x, v.z) - a.yaw) * Math.min(1, dt * 5);
+        const turn = h > 1e-5 ? wrapAngle(Math.atan2(v.x, v.z) - a.yaw) * Math.min(1, dt * 5) : 0;
+        a.yaw += turn;
+        a.bend += (clamp((turn / Math.max(dt, 1e-3)) * 0.45, -1, 1) - a.bend) * (1 - Math.exp(-dt * 6));
         pitch = clamp(-Math.atan2(v.y, Math.max(h, 1e-5)), -0.5, 0.5);
         if (L.behavior === 'glide') roll = Math.sin(t * 1.6 + a.ph) * 0.25;
         else if (L.behavior === 'giant') roll = Math.sin(t * 0.4) * 0.08;
@@ -548,7 +568,8 @@ export class Life {
       const wiggle = L.model.startsWith('fish') ? Math.sin(t * 10 + a.ph) * 0.04 : 0;
       d.position.copy(pos);
       d.rotation.set(pitch, a.yaw + wiggle, roll);
-      d.scale.setScalar(L.scale * ease * size);
+      const sc = L.scale * ease * size;
+      d.scale.set(bendScale(sc, a.bend), sc, sc);
       d.updateMatrix();
       f.mesh.setMatrixAt(i, d.matrix);
     });
