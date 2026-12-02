@@ -38,6 +38,8 @@ declare global {
 }
 
 const MIDGAME_GAP = 150_000;
+/** Реклама вимкнена: на Basic Launch CrazyGames її не показує. Увімкнути — true (кнопки за рекламу з'являться самі). */
+const ADS = false;
 /** Скільки чекати init() SDK, перш ніж запускати гру без нього (далі SDK може підхопитись пізніше). */
 const INIT_TIMEOUT = 10_000;
 /** Реклама не почалась за цей час (ні adStarted, ні adError) — вважаємо, що її не буде, і йдемо далі. */
@@ -207,18 +209,18 @@ export const platform = {
   },
 
   get rewardedAvailable(): boolean {
-    return !!sdk || import.meta.env.DEV;
+    return ADS && (!!sdk || import.meta.env.DEV);
   },
 
   /** `place` — де показали (для аналітики): faint, upgrade… */
   rewarded(place: string): Promise<boolean> {
-    return requestAd('rewarded', place);
+    return ADS ? requestAd('rewarded', place) : Promise.resolve(false);
   },
 
   /** Звичайна реклама в природних паузах, не частіше ніж раз на 2.5 хв. */
   midgame(place: string): Promise<void> {
     const now = performance.now();
-    if (!sdk || now - lastMidgame < MIDGAME_GAP) return Promise.resolve();
+    if (!ADS || !sdk || now - lastMidgame < MIDGAME_GAP) return Promise.resolve();
     lastMidgame = now;
     return requestAd('midgame', place).then(() => undefined);
   },
