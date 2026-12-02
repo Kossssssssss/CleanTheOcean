@@ -35,9 +35,18 @@ declare global {
 }
 
 const MIDGAME_GAP = 150_000;
+/** Скільки чекати init() SDK, перш ніж запускати гру без нього (далі SDK може підхопитись пізніше). */
+const INIT_TIMEOUT = 10_000;
+/** Реклама не почалась за цей час (ні adStarted, ні adError) — вважаємо, що її не буде, і йдемо далі. */
+const AD_START_TIMEOUT = 8_000;
 
 let sdk: CrazySDK | null = null;
+/** Збереження в data-модулі SDK: лише якщо SDK готовий одразу на старті, інакше вся сесія — у localStorage. */
+let useData = false;
+/** Гра йде (за станом гри) / іде завантаження / що востаннє повідомили SDK. */
 let playing = false;
+let loading = false;
+let sentPlaying = false;
 let adPause: (paused: boolean) => void = () => {};
 let lastMidgame = performance.now();
 
@@ -56,18 +65,33 @@ function showAd(type: 'midgame' | 'rewarded'): Promise<boolean> {
   }
   const s = sdk;
   return new Promise((resolve) => {
-    const wasPlaying = playing;
-    let done = false;
-    const end = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      adPause(false);
-      if (wasPlaying) platform.gameplay(true);
+    let resolved = false;
+    let inAd = false;
+    let wasPlaying = false;
+    const settle = (ok: boolean) => {
+      if (resolved) return;
+      resolved = true;
       resolve(ok);
     };
+    const end = (ok: boolean) => {
+      clearTimeout(timer);
+      if (inAd) {
+        inAd = false;
+        adPause(false);
+        if (wasPlaying) platform.gameplay(true);
+      }
+      settle(ok);
+    };
+    // SDK не відповів зовсім — не чекаємо вічно (інакше, напр., переїзд між морями зависне на завантаженні)
+    const timer = setTimeout(() => settle(false), AD_START_TIMEOUT);
     try {
       s.ad.requestAd(type, {
         adStarted: () => {
+          // Може прийти й після таймауту — тоді все одно ставимо гру на паузу до кінця реклами
+          clearTimeout(timer);
+          if (inAd) return;
+          inAd = true;
+          wasPlaying = playing;
           platform.gameplay(false);
           adPause(true);
         },
@@ -80,16 +104,38 @@ function showAd(type: 'midgame' | 'rewarded'): Promise<boolean> {
   });
 }
 
+/** Повідомити SDK про гру: gameplayStart лише поза завантаженням (після loadingStop). */
+function syncGameplay(): void {
+  if (!sdk) return;
+  const want = playing && !loading;
+  if (want === sentPlaying) return;
+  sentPlaying = want;
+  if (want) sdk.game.gameplayStart();
+  else sdk.game.gameplayStop();
+}
+
 export const platform = {
   async init(): Promise<void> {
     const s = window.CrazyGames?.SDK;
     if (!s) return;
-    try {
-      await Promise.race([s.init(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000))]);
-      if (s.environment !== 'disabled') sdk = s;
-    } catch {
-      sdk = null;
+    const ready = s.init().then(
+      () => s.environment !== 'disabled',
+      () => false,
+    );
+    const ok = await Promise.race([ready, new Promise<false>((r) => setTimeout(() => r(false), INIT_TIMEOUT))]);
+    if (ok) {
+      sdk = s;
+      useData = true;
+      return;
     }
+    // Не встиг: граємо без SDK, але реклама й події gameplay запрацюють, щойно він підніметься.
+    // Збереження цієї сесії лишаються в localStorage — щоб не затерти справжній прогрес у data-модулі.
+    void ready.then((late) => {
+      if (!late || sdk) return;
+      sdk = s;
+      if (loading) s.game.loadingStart();
+      syncGameplay();
+    });
   },
 
   /**
@@ -115,18 +161,21 @@ export const platform = {
   },
 
   loadingStart(): void {
+    if (loading) return;
+    loading = true;
+    syncGameplay();
     sdk?.game.loadingStart();
   },
   loadingStop(): void {
+    if (!loading) return;
+    loading = false;
     sdk?.game.loadingStop();
+    syncGameplay();
   },
 
   gameplay(on: boolean): void {
-    if (on === playing) return;
     playing = on;
-    if (!sdk) return;
-    if (on) sdk.game.gameplayStart();
-    else sdk.game.gameplayStop();
+    syncGameplay();
   },
 
   happytime(): void {
@@ -152,14 +201,16 @@ export const platform = {
 
   getItem(k: string): string | null {
     try {
-      return sdk?.data ? sdk.data.getItem(k) : localStorage.getItem(k);
+      // У data-модулі нічого нема — можливо, минула сесія писала в localStorage (SDK тоді не встиг)
+      if (useData && sdk?.data) return sdk.data.getItem(k) ?? localStorage.getItem(k);
+      return localStorage.getItem(k);
     } catch {
       return null;
     }
   },
   setItem(k: string, v: string): void {
     try {
-      if (sdk?.data) sdk.data.setItem(k, v);
+      if (useData && sdk?.data) sdk.data.setItem(k, v);
       else localStorage.setItem(k, v);
     } catch {
       /* сховище недоступне — граємо без збережень */
@@ -167,8 +218,9 @@ export const platform = {
   },
   removeItem(k: string): void {
     try {
-      if (sdk?.data) sdk.data.removeItem(k);
-      else localStorage.removeItem(k);
+      // З обох місць: інакше getItem після скидання підхопить стару копію з localStorage
+      if (useData && sdk?.data) sdk.data.removeItem(k);
+      localStorage.removeItem(k);
     } catch {
       /* ignore */
     }
