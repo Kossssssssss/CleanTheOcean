@@ -88,9 +88,9 @@ export class Hud {
           <i class="gi gi-up-oxygen o2-ic"></i><div class="o2"><div class="o2-fill"></div><span>O₂</span></div>
           <div class="stats"><span class="coins"><i class="gi gi-coin"></i><b class="coins-v"></b></span><span class="cargo"><i class="gi gi-up-cargo"></i><b class="cargo-v"></b></span><span class="lift"><i class="gi gi-up-lift"></i><b class="lift-v"></b></span><span class="lamp"><i class="gi gi-up-lamp"></i><b class="lamp-v"></b></span><span class="depth"><i class="gi gi-depth"></i><b class="depth-v"></b></span></div>
           <div class="tools">
-            <button class="icon" data-act="log" aria-label="log"><i class="gi gi-log"></i></button>
-            <button class="icon mute" data-act="mute" aria-label="sound"><i class="gi gi-sound"></i></button>
-            <button class="icon" data-act="settings" aria-label="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+            <button class="icon" data-act="log" aria-label="log"><i class="gi gi-log"></i><kbd class="hk">L</kbd></button>
+            <button class="icon mute" data-act="mute" aria-label="sound"><i class="gi gi-sound"></i><kbd class="hk">M</kbd></button>
+            <button class="icon" data-act="settings" aria-label="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><kbd class="hk">P</kbd></button>
           </div>
         </div>
         <div class="o2-head"><i class="gi gi-up-oxygen"></i><div class="o2h-bar"><div class="o2h-fill"></div></div></div>
@@ -104,6 +104,7 @@ export class Hud {
             <button data-act="tab:helpers"><i class="gi gi-turtle"></i>${L.tabs.helpers}</button>
             <button data-act="tab:boat"><i class="gi gi-boat"></i>${L.tabs.boat}</button>
             <button data-act="tab:map"><i class="gi gi-map"></i>${L.tabs.map}</button>
+            <kbd class="hk">Tab</kbd>
           </div>
           <div class="cards"></div>
         </div>
@@ -333,14 +334,14 @@ export class Hud {
     this.html(
       this.el.cards,
       cards
-        .map((c) => {
+        .map((c, i) => {
           const pips = c.pips
             ? `<span class="pips">${'<i class="f"></i>'.repeat(c.pips[0])}${'<i></i>'.repeat(c.pips[1] - c.pips[0])}</span>`
             : '';
           // Довге слово в назві («Ламінарієвий», «Глибоководна») — дрібніший шрифт, щоб влізло без переносу
           const long = Math.max(...c.title.split(/\s+/).map((w) => w.length)) > 10 ? ' long' : '';
           return `<button class="card ${c.state}${long}" data-act="${c.act}" ${c.state === 'buy' || c.state === 'ad' ? '' : 'disabled'}>
-            ${c.icon ? `<i class="gi gi-${c.icon}"></i>` : ''}<b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${c.coin ? '<i class="gi gi-coin"></i>' : c.state === 'locked' ? '<i class="gi gi-lock"></i>' : c.state === 'done' ? '<i class="gi gi-check"></i>' : c.state === 'ad' ? '<i class="gi gi-ad"></i>' : ''}<span>${c.state === 'ad' ? esc(noEmoji(c.price)) : iconize(esc(c.price))}</span></em></button>`;
+            ${i < 9 ? `<kbd class="hk">${i + 1}</kbd>` : ''}${c.icon ? `<i class="gi gi-${c.icon}"></i>` : ''}<b>${esc(c.title)}</b>${pips}<small>${esc(c.desc)}</small><em>${c.coin ? '<i class="gi gi-coin"></i>' : c.state === 'locked' ? '<i class="gi gi-lock"></i>' : c.state === 'done' ? '<i class="gi gi-check"></i>' : c.state === 'ad' ? '<i class="gi gi-ad"></i>' : ''}<span>${c.state === 'ad' ? esc(noEmoji(c.price)) : iconize(esc(c.price))}</span></em></button>`;
         })
         .join(''),
     );
@@ -399,8 +400,11 @@ export class Hud {
           row(kb(keys('KeyQ'), keys('KeyR')), b(H.turn)),
           row(kb(H.wheel), b(H.zoom)),
           row(kb('Space'), b(H.tow)),
-          row(kb(keys('KeyL'), 'Tab'), b(L.logTitle)),
-          row(kb(keys('KeyM')), b(H.mute)),
+          row(kb('L'), b(L.logTitle)),
+          row(kb('M'), b(H.mute)),
+          row(kb('P'), b(H.title)),
+          row(kb('1', '…', '9'), b(T.buy)),
+          row(kb('Tab'), [L.tabs.gear, L.tabs.helpers, L.tabs.boat, L.tabs.map].map(b).join(' · ')),
           row(kb('Esc'), b(H.cursor)),
         ];
     const rules = [

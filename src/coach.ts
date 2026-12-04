@@ -25,7 +25,7 @@ export interface Step {
   start?: () => void;
   /** Куди показати стрілкою над водолазом: до човна чи до найближчого сміття. */
   arrow?: () => 'base' | 'trash' | null;
-  /** Порада про магазин: далеко від кошика — лише коротко (оголошення), біля кошика — доки не виконано. */
+  /** Порада про магазин: далеко від кошика — лише коротко (оголошення), біля кошика — до max. */
   shop?: boolean;
   /** done() зараховуємо не раніше, ніж підказка провисить стільки секунд. */
   min?: number;
@@ -98,7 +98,7 @@ interface Runtime {
 /**
  * Поступовий туторіал: одна коротка підказка за раз, угорі по центру.
  * Кроки йдуть у порядку списку; наступний з'являється, коли попередній виконано (галочка → зникає).
- * Разові поради (tip) мають чергу й показуються перед кроками.
+ * Разові поради (tip) мають чергу й показуються перед кроками. Кроки поза вступом (core) теж показуються лише раз.
  */
 export class Coach {
   /** Виконано назавжди (зберігається). */
@@ -169,7 +169,7 @@ export class Coach {
   }
 
   private finish(s: Step): void {
-    if (s.temp) return;
+    if (s.temp || this.done.has(s.id)) return;
     this.done.add(s.id);
     this.onDone(s.id);
   }
@@ -192,7 +192,7 @@ export class Coach {
 
     if (this.cur) {
       const s = this.cur;
-      if (!this.eligible(s, atBase)) return this.leave(); // умова зникла (відплив від кошика) — сховати, не зараховуючи
+      // Показану підказку не міняємо на іншу, навіть якщо її умова зникла (монети витратили, відплив) — дозріває до max
       const r = this.runtime(s);
       if (s.shop && !atBase) r.away += dt;
       else r.shown += dt;
@@ -206,7 +206,7 @@ export class Coach {
         audio.play('step');
         return;
       }
-      if (s.max !== undefined && r.shown >= s.max) {
+      if ((s.max !== undefined && r.shown >= s.max) || (s.shop && !atBase && r.away >= ANNOUNCE)) {
         this.finish(s);
         return this.leave();
       }
@@ -217,6 +217,8 @@ export class Coach {
     const next = this.pick(atBase);
     if (!next) return;
     this.cur = next;
+    // Поради (не вступ) — разові: показали раз — більше не повертаємо, гравець сам вирішує, що купувати
+    if (!next.core) this.finish(next);
     this.phase = 'show';
     next.start?.();
     this.el.classList.remove('ok');

@@ -9,7 +9,8 @@ const DEAD = 0.12;
  * Телефон: ліва половина екрана — джойстик (завжди видно зліва посередині; торкнешся деінде зліва — переїде під палець),
  * права половина — камера (тягни: поворот і нахил), без жодного кружка. Обидва пальці разом; короткий дотик по сміттю — підібрати.
  * ПК: плавання — WASD/стрілки, камера — мишка. Клік по грі захоплює курсор (pointer lock),
- * далі камера крутиться від руху миші, клік — по сміттю під прицілом. Esc повертає курсор.
+ * далі камера крутиться від руху миші, клік — по сміттю під прицілом. Біля кошика курсор лишається захопленим,
+ * а мишка водить намальований курсор по магазину. Esc повертає курсор.
  */
 export class Input {
   private keys = new Set<string>();
@@ -36,6 +37,16 @@ export class Input {
   canLock = true;
   /** Короткий клік/дотик без перетягування. */
   onTap: (x: number, y: number) => void = () => {};
+  /**
+   * Клік намальованим курсором біля кошика (координати вікна, clientX/Y). Повертає false, якщо під курсором
+   * немає кнопки — тоді клік іде в гру, як звичайний onTap у цій точці.
+   */
+  onUiClick: (x: number, y: number) => boolean = () => false;
+  private ui = false;
+  private readonly vcursor: HTMLDivElement;
+  private vx = 0;
+  private vy = 0;
+  private vhover: Element | null = null;
   /** Рух миші без натиснутої кнопки (наведення). */
   onHover: (x: number, y: number) => void = () => {};
   private lookId: number | null = null;
@@ -78,7 +89,11 @@ export class Input {
     this.cross.className = 'crosshair';
     this.lockHint = document.createElement('div');
     this.lockHint.className = 'lock-hint';
-    overlay.append(this.base, this.cross, this.lockHint);
+    this.vcursor = document.createElement('div');
+    this.vcursor.className = 'vcursor';
+    this.vcursor.innerHTML =
+      '<svg viewBox="0 0 20 24" aria-hidden="true"><path d="M2 2v17l4.6-4.3 3 6.8 3.2-1.4-3-6.7H16z"/></svg>';
+    overlay.append(this.base, this.cross, this.lockHint, this.vcursor);
     // На сенсорному екрані джойстик видно завжди — одразу ясно, де плисти
     if (matchMedia('(pointer: coarse)').matches) this.base.classList.add('home');
 
@@ -95,7 +110,7 @@ export class Input {
       if (this.locked) this.everLocked = this.relockWanted = true;
       else if (this.releasing) this.releasing = false;
       else this.relockWanted = false; // Esc чи інше вікно — гравець сам забрав курсор, не нав'язуємо
-      this.cross.classList.toggle('on', this.locked);
+      this.showCursor();
       this.lookDX = this.lookDY = 0;
       this.lockedAt = performance.now();
       this.lastMove = 0;
@@ -129,7 +144,18 @@ export class Input {
       if (e.pointerType === 'mouse') {
         if (e.button === 0) {
           // Курсор захоплено — клацаємо туди, куди дивиться приціл (центр екрана)
-          if (this.locked) return this.onTap(view.w / 2, view.h / 2);
+          if (this.locked) {
+            // Біля кошика курсор лишається захопленим: клацаємо намальованим курсором по магазину
+            if (this.ui) {
+              if (!this.onUiClick(this.vx, this.vy)) {
+                const v = toView(this.vx, this.vy);
+                this.onTap(v.x, v.y);
+              }
+              this.placeCursor(); // магазин перемалювався — підсвітити нову кнопку під курсором
+              return;
+            }
+            return this.onTap(view.w / 2, view.h / 2);
+          }
           this.mouseDown = true;
           this.downX = p.x;
           this.downY = p.y;
@@ -181,6 +207,17 @@ export class Input {
         const spike = m > 120 && m > this.lastMove * 4 + 40;
         this.lastMove = m;
         if (spike || performance.now() - this.lockedAt < 80) return;
+        if (this.ui) {
+          // Курсор упирається в край вікна — далі крутиться камера
+          const x = this.vx + e.movementX;
+          const y = this.vy + e.movementY;
+          this.vx = Math.min(innerWidth - 1, Math.max(0, x));
+          this.vy = Math.min(innerHeight - 1, Math.max(0, y));
+          this.lookDX += x - this.vx;
+          this.lookDY += y - this.vy;
+          this.placeCursor();
+          return;
+        }
         this.lookDX += e.movementX;
         this.lookDY += e.movementY;
         return;
@@ -278,6 +315,43 @@ export class Input {
   /** Курсор захоплено — камера йде за мишкою. */
   get locked(): boolean {
     return document.pointerLockElement === this.target;
+  }
+
+  /**
+   * ПК біля кошика: курсор не відпускаємо (CrazyGames — курсор захоплений усю гру), а мишка водить
+   * намальований курсор по магазину. Ставить main.ts щокадру.
+   */
+  set uiMode(on: boolean) {
+    if (on === this.ui) return;
+    this.ui = on;
+    if (on) {
+      // Починаємо з прицілу — курсор з'являється там, куди гравець і так дивиться
+      this.vx = innerWidth / 2;
+      this.vy = innerHeight / 2;
+    }
+    this.showCursor();
+  }
+
+  private showCursor(): void {
+    const ui = this.ui && this.locked;
+    this.cross.classList.toggle('on', this.locked && !this.ui);
+    this.vcursor.classList.toggle('on', ui);
+    if (ui) this.placeCursor();
+    else this.hover(null);
+  }
+
+  private placeCursor(): void {
+    this.vcursor.style.transform = `translate(${this.vx}px, ${this.vy}px)`;
+    const el = document.elementFromPoint(this.vx, this.vy)?.closest('button:not(:disabled)') ?? null;
+    this.hover(el);
+  }
+
+  /** Кнопка під намальованим курсором підсвічується, як під справжнім (:hover тут не спрацює). */
+  private hover(el: Element | null): void {
+    if (el === this.vhover) return;
+    this.vhover?.classList.remove('vhover');
+    el?.classList.add('vhover');
+    this.vhover = el;
   }
 
   lock(): void {

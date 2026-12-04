@@ -613,16 +613,31 @@ function start(): void {
     audio.play('click');
   }
 
+  /** Літерна гаряча клавіша: за фізичною клавішею (QWERTY, кирилиця) або за буквою (AZERTY). */
+  const hot = (e: KeyboardEvent, letter: string) => e.code === `Key${letter.toUpperCase()}` || e.key?.toLowerCase() === letter;
+  const SHOP_TABS: ShopTab[] = ['gear', 'helpers', 'boat', 'map'];
+
   addEventListener('keydown', (e) => {
     audio.unlock();
+    // Магазин біля кошика: 1–9 — картка, Tab — наступна вкладка (Shift+Tab — попередня)
+    const shop = !isTouch && atBase && !modal && !adPlaying && faint <= 0;
+    const digit = /^(Digit|Numpad)([1-9])$/.exec(e.code);
     if (e.code === 'Space') {
       e.preventDefault();
       tryTow();
-    } else if (e.code === 'KeyL' || e.code === 'Tab') {
-      e.preventDefault();
-      hud.onAction('log');
     } else if (e.code === 'KeyE' || e.code === 'KeyF') grabNearest();
-    else if (e.code === 'KeyM') toggleMute();
+    else if (e.repeat) return; // кнопки інтерфейсу — по одному натисканню, без повторів при затиснутій клавіші
+    else if (e.code === 'Tab') {
+      e.preventDefault();
+      if (!shop) return;
+      const i = SHOP_TABS.indexOf(hud.tab);
+      const next = SHOP_TABS[(i + (e.shiftKey ? SHOP_TABS.length - 1 : 1)) % SHOP_TABS.length];
+      document.querySelector<HTMLButtonElement>(`.shop .tabs [data-act="tab:${next}"]`)?.click();
+    } else if (digit && shop) {
+      document.querySelectorAll<HTMLButtonElement>('.shop .card')[Number(digit[2]) - 1]?.click();
+    } else if (hot(e, 'l')) hud.onAction('log');
+    else if (hot(e, 'p')) hud.onAction('settings');
+    else if (hot(e, 'm')) toggleMute();
   }, on);
   addEventListener('pointerdown', () => audio.unlock(), on);
 
@@ -1084,6 +1099,12 @@ function start(): void {
       goTo = it;
     }
   };
+  input.onUiClick = (x, y) => {
+    const b = document.elementFromPoint(x, y)?.closest<HTMLButtonElement>('.hud button');
+    if (!b) return false;
+    b.click();
+    return true;
+  };
   input.onHover = (x, y) => {
     hoverX = x;
     hoverY = y;
@@ -1379,10 +1400,12 @@ function start(): void {
     updateArrow(dt, full);
 
     hud.showShop(atBase && live);
-    // ПК: курсор потрібен у діалогах і біля кошика (магазин) — відпускаємо; відплив від кошика чи закрив діалог —
-    // захоплюємо знову самі, без зайвого кліку (якщо гравець не відпустив його сам через Esc)
-    input.canLock = live && !atBase;
-    if (!live || atBase) input.unlock();
+    // ПК: курсор захоплений усю гру (вимога CrazyGames), і біля кошика теж — там мишка водить намальований
+    // курсор по магазину. Відпускаємо лише в діалогах і на паузі; закрив діалог — захоплюємо знову самі,
+    // без зайвого кліку (якщо гравець не відпустив його сам через Esc)
+    input.canLock = live;
+    input.uiMode = !isTouch && atBase && live;
+    if (!live) input.unlock();
     else input.relock();
     input.setLockHint(!isTouch && input.lockAvailable && live && !atBase && !input.locked && !input.relocking ? L.clickToLook : null);
     hud.setOxygen(oxygen / stats.oxygen);
