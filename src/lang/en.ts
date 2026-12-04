@@ -6,6 +6,11 @@ import type { SpeciesId, UpgradeId } from '../config';
  */
 const en = {
   title: 'Clean the Ocean',
+  introTitle: 'The ocean needs you!',
+  introText: 'Trash is choking the sea. Collect it, bring it to the boat for coins and upgrade your gear — and watch the ocean come back to life.',
+  introGo: 'Dive in!',
+  tutDoneTitle: "Training complete!",
+  tutDoneText: "Now explore the sea, upgrade your gear and bring the ocean back to life!",
   regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor', trench: 'Deep Trench' },
   zones: {
     bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
@@ -31,6 +36,8 @@ const en = {
     grab: 'Pick up trash',
     grabClick: 'click it · {key} when close',
     grabTap: 'tap it',
+    grabMove: 'swim with {keys} · click the trash',
+    grabMoveTouch: 'joystick to swim · tap the trash',
     o2: 'Watch your oxygen',
     o2Sub: 'collect trash while your air lasts',
     deliver: 'Swim back to the boat',

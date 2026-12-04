@@ -228,8 +228,8 @@ const PALETTES: Record<RegionId, Palette> = {
     sand: 0xe0cb95,
     deepSand: 0x56717a,
     algae: 0x7d8452,
-    dirtyTint: 0x8f927a,
-    fogDirty: 0x41604a,
+    dirtyTint: 0xb4b294,
+    fogDirty: 0x3f7a70,
     fogClean: 0x2a8db8,
     fogDeep: 0x0a2236,
     deepAt: 34,
@@ -238,8 +238,8 @@ const PALETTES: Record<RegionId, Palette> = {
     sand: 0xf4e7c8,
     deepSand: 0x2d6a86,
     algae: 0xb9b07a,
-    dirtyTint: 0x9a9a86,
-    fogDirty: 0x4d6b5c,
+    dirtyTint: 0xbab8a0,
+    fogDirty: 0x3f8a86,
     fogClean: 0x19b4d8,
     fogDeep: 0x05284a,
     deepAt: 32,
@@ -248,8 +248,8 @@ const PALETTES: Record<RegionId, Palette> = {
     sand: 0x9a9282,
     deepSand: 0x34444c,
     algae: 0x5e7a34,
-    dirtyTint: 0x8a8c78,
-    fogDirty: 0x3c5446,
+    dirtyTint: 0xa8a88e,
+    fogDirty: 0x3d6e5a,
     fogClean: 0x2f8a8c,
     fogDeep: 0x061c26,
     deepAt: 30,
@@ -259,8 +259,8 @@ const PALETTES: Record<RegionId, Palette> = {
     // Мул світлий: темряву робить освітлення, а в промені ліхтаря дно має бути видно
     deepSand: 0x77756a,
     algae: 0x6a6e4a,
-    dirtyTint: 0x86887a,
-    fogDirty: 0x3e5650,
+    dirtyTint: 0x9a9c8c,
+    fogDirty: 0x3a6468,
     fogClean: 0x1f78a8,
     fogDeep: 0x041624,
     deepAt: 50,
@@ -269,8 +269,8 @@ const PALETTES: Record<RegionId, Palette> = {
     sand: 0x8c8470,
     deepSand: 0x3a4448,
     algae: 0x56603a,
-    dirtyTint: 0x7e7a66,
-    fogDirty: 0x4a5040,
+    dirtyTint: 0x9a957c,
+    fogDirty: 0x52664e,
     fogClean: 0x3a8496,
     fogDeep: 0x08202a,
     deepAt: 28,
@@ -462,12 +462,18 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const boatBox = new THREE.Box3();
   const boatRay = new THREE.Ray();
   const boatHit = new THREE.Vector3();
-  let boatFade = 1;
-  const station = new THREE.Mesh(model('station'), modelMaterial());
-  const hose = new THREE.Mesh(
-    new THREE.BufferGeometry(),
-    patchMaterial(new THREE.MeshLambertMaterial({ color: 0x2b343a }), { caustics: true }),
-  );
+  const stationMat = modelMaterial();
+  const station = new THREE.Mesh(model('station'), stationMat);
+  // Човен і станція стають напівпрозорими, коли закривають водолаза від камери
+  const occluders = [
+    { mesh: boat, mat: boatMat, fade: 1, pad: 0.4 },
+    { mesh: station, mat: stationMat, fade: 1, pad: 0.2 },
+  ];
+  // Шланг світлий і тонкий, а коли закриває водолаза — напівпрозорий (див. fadeBoat)
+  const hoseMat = patchMaterial(new THREE.MeshLambertMaterial({ color: 0x8a9aa0 }), { caustics: true });
+  const hose = new THREE.Mesh(new THREE.BufferGeometry(), hoseMat);
+  const hosePts: THREE.Vector3[] = [];
+  let hoseFade = 1;
   const baseRing = new GroundRing(96, 0xffe066, 0.22);
   // Маяк станції: світить на дно і видно здалеку в каламуті
   const lamp = new THREE.PointLight(0xffd38a, 25, 18, 2);
@@ -501,6 +507,8 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
     const curve = new THREE.CatmullRomCurve3([top, top.clone().setY(top.y - 1.5), mid, out.clone().setY(out.y + 1.2), out]);
     hose.geometry.dispose();
     hose.geometry = corrugatedTube(curve);
+    hosePts.length = 0;
+    for (let i = 0; i <= 40; i++) hosePts.push(curve.getPointAt(i / 40));
     return basePoint.copy(intake).setY(intake.y + 0.7);
   }
 
@@ -540,13 +548,23 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   for (let i = 0; i < SNOW * 3; i++) snowPos[i] = (rand() * 2 - 1) * R;
   const snowGeo = new THREE.BufferGeometry();
   snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  // Кругла м'яка цятка замість квадрата; біля самої камери частинка розростається — її гасимо
   const snowMat = new THREE.PointsMaterial({
     color: 0xcfe8e0,
-    size: 0.07,
+    size: 0.1,
+    map: glowTexture(),
     transparent: true,
     opacity: 0.7,
     depthWrite: false,
   });
+  snowMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('void main() {', 'varying float vNear;\nvoid main() {')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n  vNear = smoothstep(0.8, 2.5, -mvPosition.z);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'varying float vNear;\nvoid main() {')
+      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= vNear;\n  #include <alphatest_fragment>');
+  };
   const snow = new THREE.Points(snowGeo, snowMat);
   snow.frustumCulled = false;
   scene.add(snow);
@@ -574,24 +592,42 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       pulse = 1;
     },
     fadeBoat(dt, eye, focus) {
-      if (!boat.geometry.boundingBox) boat.geometry.computeBoundingBox();
-      boat.updateMatrixWorld();
-      boatBox.copy(boat.geometry.boundingBox!).applyMatrix4(boat.matrixWorld).expandByScalar(0.4);
-      // Промінь від камери до голови й до ніг водолаза: закрито хоч щось — човен прозорий
-      let hide = boatBox.containsPoint(eye);
-      for (const dy of [0.5, -0.4]) {
-        if (hide) break;
-        boatHit.copy(focus).setY(focus.y + dy);
-        const d = eye.distanceTo(boatHit);
-        boatRay.set(eye, boatHit.sub(eye).divideScalar(d));
-        const hit = boatRay.intersectBox(boatBox, boatHit);
-        hide = hit !== null && eye.distanceTo(hit) < d;
+      for (const o of occluders) {
+        if (!o.mesh.geometry.boundingBox) o.mesh.geometry.computeBoundingBox();
+        o.mesh.updateMatrixWorld();
+        boatBox.copy(o.mesh.geometry.boundingBox!).applyMatrix4(o.mesh.matrixWorld).expandByScalar(o.pad);
+        // Промінь від камери до голови й до ніг водолаза: закрито хоч щось — модель прозора
+        let hide = boatBox.containsPoint(eye);
+        for (const dy of [0.5, -0.4]) {
+          if (hide) break;
+          boatHit.copy(focus).setY(focus.y + dy);
+          const d = eye.distanceTo(boatHit);
+          boatRay.set(eye, boatHit.sub(eye).divideScalar(d));
+          const hit = boatRay.intersectBox(boatBox, boatHit);
+          hide = hit !== null && eye.distanceTo(hit) < d;
+        }
+        o.fade += ((hide ? 0.25 : 1) - o.fade) * (1 - Math.exp(-dt * 8));
+        const see = o.fade < 0.99;
+        o.mat.opacity = see ? o.fade : 1;
+        o.mat.transparent = see;
+        o.mat.depthWrite = !see;
       }
-      boatFade += ((hide ? 0.25 : 1) - boatFade) * (1 - Math.exp(-dt * 8));
-      const see = boatFade < 0.99;
-      boatMat.opacity = see ? boatFade : 1;
-      boatMat.transparent = see;
-      boatMat.depthWrite = !see;
+
+      // Шланг: якщо хоч одна його точка близько до відрізка камера→водолаз — робимо прозорим
+      let hideHose = false;
+      const seg = new THREE.Line3(eye, focus);
+      for (const p of hosePts) {
+        seg.closestPointToPoint(p, true, boatHit);
+        if (boatHit.distanceToSquared(p) < 0.9 * 0.9 && eye.distanceTo(boatHit) < eye.distanceTo(focus) - 0.3) {
+          hideHose = true;
+          break;
+        }
+      }
+      hoseFade += ((hideHose ? 0.2 : 1) - hoseFade) * (1 - Math.exp(-dt * 8));
+      const seeHose = hoseFade < 0.99;
+      hoseMat.opacity = seeHose ? hoseFade : 1;
+      hoseMat.transparent = seeHose;
+      hoseMat.depthWrite = !seeHose;
     },
     update(dt, camera, c, depth, dark) {
       t += dt;
@@ -602,7 +638,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       // Атмосфера: брудно-зелена → прозоро-бірюзова; глибше — темніше
       fogTarget.copy(FOG_DIRTY).lerp(FOG_CLEAN, c).lerp(FOG_DEEP, clamp(depth / 40, 0, 0.85)).lerp(ABYSS, dark);
       fogUnder.lerp(fogTarget, k);
-      const densTarget = (0.05 + (0.018 - 0.05) * c + depth * 0.0005 + dark * 0.02) * (1 - 0.35 * glow);
+      const densTarget = (0.04 + (0.018 - 0.04) * c + depth * 0.0005 + dark * 0.02) * (1 - 0.35 * glow);
       densUnder += (densTarget - densUnder) * k;
       // Камера над водою: замість каламуті — прозоре повітря з легким серпанком і небо з хмарами
       const above = clamp(camera.position.y / 0.2, 0, 1);
@@ -619,12 +655,12 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       // У темряві дно не тонуємо брудом: його й так ледь видно, а в промені ліхтаря воно має читатись
       terrainMat.color.copy(DIRTY_TINT).lerp(WHITE, c + (1 - c) * dark * 0.8);
       // У темряві денне світло майже зникає — лишаються ліхтар, маяк станції й світні істоти
-      sun.intensity = (0.8 + 0.8 * c) * (1 - dark) * (1 + 0.7 * glow);
+      sun.intensity = (1.0 + 0.6 * c) * (1 - dark) * (1 + 0.7 * glow);
       hemi.intensity = 1.4 * (1 - 0.94 * dark) * (1 + 0.25 * glow);
-      WATER.caustic.value = (0.25 + 0.85 * c) * (1 - dark) * (1 + 0.8 * glow);
+      WATER.caustic.value = (0.45 + 0.65 * c) * (1 - dark) * (1 + 0.8 * glow);
       if (beacons) beacons.update(t, dark);
 
-      const shaftK = (0.04 + 0.2 * c + 0.35 * glow) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark) * (1 - above);
+      const shaftK = (0.1 + 0.14 * c + 0.35 * glow) * clamp(1 - depth / 36, 0.2, 1) * (1 - dark) * (1 - above);
       for (const s of shafts) {
         s.mesh.rotation.y = Math.atan2(camera.position.x - s.mesh.position.x, camera.position.z - s.mesh.position.z);
         s.mat.opacity = shaftK * s.base * (0.55 + 0.45 * Math.sin(t * 0.6 + s.ph) * Math.sin(t * 0.37 + s.ph * 2));
@@ -721,15 +757,16 @@ function createBeacons(scene: THREE.Scene, rand: () => number): { update(t: numb
 
 /** Гофрований шланг: трубка, у якої кожне друге кільце ширше. */
 function corrugatedTube(curve: THREE.Curve<THREE.Vector3>): THREE.BufferGeometry {
-  const segs = 160;
-  const radial = 10;
-  const g = new THREE.TubeGeometry(curve, segs, 0.17, radial, false);
+  const segs = Math.max(160, Math.round(curve.getLength() * 14));
+  const radial = 12;
+  const g = new THREE.TubeGeometry(curve, segs, 0.12, radial, false);
   const p = g.attributes.position;
   const c = new THREE.Vector3();
   const v = new THREE.Vector3();
   for (let i = 0; i <= segs; i++) {
     curve.getPointAt(i / segs, c);
-    const k = i % 2 ? 1.18 : 0.95;
+    // М'які хвилі гофри (через кільце — «пилка» на силуеті)
+    const k = 1 + 0.12 * Math.cos((i * Math.PI) / 2);
     for (let j = 0; j <= radial; j++) {
       const idx = i * (radial + 1) + j;
       v.fromBufferAttribute(p, idx).sub(c).multiplyScalar(k).add(c);

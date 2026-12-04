@@ -128,6 +128,8 @@ export interface PatchOpts {
   glow?: number;
   /** Пісок дна: брижі, великі плями й зернистість (лише разом із caustics). */
   sand?: boolean;
+  /** Сила теплого контуру по краях, що злегка пульсує: так сміття не сплутати з камінням і декором. */
+  rim?: number;
 }
 
 const SAND_GLSL = /* glsl */ `
@@ -276,6 +278,18 @@ export function patchMaterial<T extends THREE.Material>(mat: T, o: PatchOpts): T
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform float uGlow;\nvarying float vGlow;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * uGlow;');
+    }
+    if (o.rim) {
+      sh.uniforms.uRim = { value: o.rim };
+      sh.uniforms.uRimT = WATER.time;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uRim;\nuniform float uRimT;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+          float rimF = 1.0 - abs(dot(normalize(vViewPosition), normal));
+          totalEmissiveRadiance += vec3(1.0, 0.9, 0.55) * pow(rimF, 2.0) * uRim * (0.75 + 0.25 * sin(uRimT * 3.0));`,
+        );
     }
     if (o.caustics) {
       sh.fragmentShader = sh.fragmentShader

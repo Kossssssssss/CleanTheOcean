@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const id: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'Lautan membutuhkanmu!',
+  introText: 'Sampah mencekik laut. Kumpulkan, bawa ke kapal untuk mendapat koin, dan tingkatkan perlengkapanmu — lautan akan hidup kembali.',
+  introGo: 'Ayo menyelam!',
+  tutDoneTitle: "Pelatihan selesai!",
+  tutDoneText: "Sekarang jelajahi laut, tingkatkan perlengkapanmu, dan hidupkan kembali lautan!",
   regions: { bay: 'Teluk', reef: 'Terumbu Karang', kelp: 'Hutan Rumput Laut', harbor: 'Pelabuhan', trench: 'Palung Dalam' },
   zones: {
     bay: ['Dangkalan', 'Karang', 'Lereng', 'Laut Dalam'],
@@ -26,6 +31,8 @@ const id: Dict = {
     grab: 'Ambil sampah',
     grabClick: 'klik sampahnya · {key} saat dekat',
     grabTap: 'ketuk sampahnya',
+    grabMove: 'berenang dengan {keys} · klik sampahnya',
+    grabMoveTouch: 'joystick untuk berenang · ketuk sampahnya',
     o2: 'Perhatikan oksigenmu',
     o2Sub: 'kumpulkan sampah selagi udaramu masih ada',
     deliver: 'Berenang kembali ke perahu',

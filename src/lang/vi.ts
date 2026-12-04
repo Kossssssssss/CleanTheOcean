@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const vi: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'Đại dương cần bạn!',
+  introText: 'Rác đang bóp nghẹt biển cả. Hãy nhặt rác, mang về thuyền đổi xu và nâng cấp trang bị — đại dương sẽ hồi sinh.',
+  introGo: 'Lặn thôi!',
+  tutDoneTitle: "Hoàn thành huấn luyện!",
+  tutDoneText: "Giờ hãy khám phá biển, nâng cấp trang bị và hồi sinh đại dương!",
   regions: { bay: 'Vịnh', reef: 'Rạn san hô', kelp: 'Rừng tảo bẹ', harbor: 'Bến cảng', trench: 'Rãnh biển sâu' },
   zones: {
     bay: ['Vùng nông', 'Bãi đá ngầm', 'Sườn dốc', 'Vùng sâu'],
@@ -26,6 +31,8 @@ const vi: Dict = {
     grab: 'Nhặt rác',
     grabClick: 'nhấp vào rác · nhấn {key} khi ở gần',
     grabTap: 'chạm vào rác',
+    grabMove: 'bơi bằng {keys} · nhấp vào rác',
+    grabMoveTouch: 'cần điều khiển để bơi · chạm vào rác',
     o2: 'Để ý lượng oxy',
     o2Sub: 'nhặt rác khi vẫn còn dưỡng khí',
     deliver: 'Bơi về thuyền',

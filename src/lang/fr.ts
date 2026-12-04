@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const fr: Dict = {
   title: 'Clean the Ocean',
+  introTitle: "L'océan a besoin de toi !",
+  introText: "Les déchets étouffent la mer. Ramasse-les, rapporte-les au bateau contre des pièces et améliore ton équipement — l'océan reprendra vie.",
+  introGo: 'Plongeons !',
+  tutDoneTitle: "Entraînement terminé !",
+  tutDoneText: "Explore maintenant la mer, améliore ton équipement et rends la vie à l'océan !",
   regions: { bay: 'La Baie', reef: 'Récif corallien', kelp: 'Forêt de kelp', harbor: 'Le Port', trench: 'Fosse abyssale' },
   zones: {
     bay: ['Hauts-fonds', 'Récifs', 'Pente', 'Profondeurs'],
@@ -26,6 +31,8 @@ const fr: Dict = {
     grab: 'Ramasse les déchets',
     grabClick: 'clique dessus · {key} quand tu es proche',
     grabTap: 'touche-le',
+    grabMove: 'nage avec {keys} · clique sur les déchets',
+    grabMoveTouch: 'joystick pour nager · touche les déchets',
     o2: 'Surveille ton oxygène',
     o2Sub: 'ramasse des déchets tant que tu as de l’air',
     deliver: 'Retourne au bateau',

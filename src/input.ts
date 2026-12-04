@@ -43,6 +43,9 @@ export class Input {
   private lookY = 0;
   private lookDX = 0;
   private lookDY = 0;
+  /** Для фільтра хибних стрибків миші: коли захопили курсор і розмах останньої прийнятої події. */
+  private lockedAt = 0;
+  private lastMove = 0;
   private zoom = 0;
   private mouseDown = false;
   private downX = 0;
@@ -79,7 +82,12 @@ export class Input {
     // На сенсорному екрані джойстик видно завжди — одразу ясно, де плисти
     if (matchMedia('(pointer: coarse)').matches) this.base.classList.add('home');
 
-    addEventListener('keydown', (e) => this.keys.add(e.code), on);
+    addEventListener('keydown', (e) => {
+      this.keys.add(e.code);
+      // Натискання клавіші — теж жест користувача: як почав плисти клавішами, курсор захоплюється й без кліку
+      // (повтори затиснутої клавіші теж рахуються — спрацює й тоді, коли відплив від кошика з магазином)
+      if (MOVE_KEYS.has(e.code)) this.lock();
+    }, on);
     addEventListener('keyup', (e) => this.keys.delete(e.code), on);
     addEventListener('blur', () => this.keys.clear(), on);
     document.addEventListener('pointerlockchange', () => {
@@ -89,6 +97,8 @@ export class Input {
       else this.relockWanted = false; // Esc чи інше вікно — гравець сам забрав курсор, не нав'язуємо
       this.cross.classList.toggle('on', this.locked);
       this.lookDX = this.lookDY = 0;
+      this.lockedAt = performance.now();
+      this.lastMove = 0;
     }, on);
     document.addEventListener('pointerlockerror', () => {
       this.lockAt = -1e9;
@@ -164,6 +174,13 @@ export class Input {
     }, on);
     target.addEventListener('pointermove', (e) => {
       if (this.locked) {
+        // Chrome (особливо на Windows) іноді віддає хибний стрибок movementX/Y на сотні пікселів —
+        // камеру тоді «проносить» на пів оберту. Ігноруємо перші миті після захоплення й поодинокий
+        // різкий сплеск; справжній швидкий рух наростає поступово, тож наступна подія вже пройде.
+        const m = Math.max(Math.abs(e.movementX), Math.abs(e.movementY));
+        const spike = m > 120 && m > this.lastMove * 4 + 40;
+        this.lastMove = m;
+        if (spike || performance.now() - this.lockedAt < 80) return;
         this.lookDX += e.movementX;
         this.lookDY += e.movementY;
         return;
@@ -333,3 +350,6 @@ export class Input {
     return { x, y };
   }
 }
+
+/** Клавіші руху: натиснув — курсор захоплюється для огляду мишкою. */
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);

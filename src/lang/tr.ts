@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const tr: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'Okyanusun sana ihtiyacı var!',
+  introText: 'Çöpler denizi boğuyor. Onları topla, altın karşılığında tekneye götür ve ekipmanını geliştir — okyanus yeniden canlansın.',
+  introGo: 'Dal!',
+  tutDoneTitle: "Eğitim tamamlandı!",
+  tutDoneText: "Şimdi denizi keşfet, ekipmanını geliştir ve okyanusu yeniden canlandır!",
   regions: { bay: 'Koy', reef: 'Mercan Resifi', kelp: 'Yosun Ormanı', harbor: 'Liman', trench: 'Derin Çukur' },
   zones: {
     bay: ['Sığlık', 'Resifler', 'Yamaç', 'Derinlik'],
@@ -26,6 +31,8 @@ const tr: Dict = {
     grab: 'Çöpleri topla',
     grabClick: 'üstüne tıkla · yakındayken {key}',
     grabTap: 'üstüne dokun',
+    grabMove: '{keys} ile yüz · çöpe tıkla',
+    grabMoveTouch: 'yüzmek için joystick · çöpe dokun',
     o2: 'Oksijenine dikkat et',
     o2Sub: 'havan bitmeden çöp topla',
     deliver: 'Tekneye geri yüz',

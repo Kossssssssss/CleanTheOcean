@@ -9,6 +9,7 @@ import {
   CLEANERS,
   REGIONS,
   REGION_IDS,
+  TRASH_EXTRA,
   TRASH_STATS,
   UPGRADES,
   cleanerCost,
@@ -19,6 +20,7 @@ import {
   speciesBonus,
   statsFor,
   trashValue,
+  trashWeight,
   upgradeCost,
   useRegion,
   type Levels,
@@ -65,19 +67,24 @@ function rng(seed: number): () => number {
 /** Те саме розподілення, що й у TrashField (trash.ts). */
 function makeTrash(id: RegionId): Item[] {
   const R = REGIONS[id];
-  const rand = rng(R.seed);
+  const rand0 = rng(R.seed);
   const bandLen = R.maxZ / BAND_COUNT;
   const bandOf = (z: number) => Math.min(BAND_COUNT - 1, Math.max(0, Math.floor(z / bandLen)));
   const items: Item[] = [];
   const push = (model: string, z: number) => {
     const k = TRASH_STATS[model];
-    items.push({ z, value: trashValue(k.value, z), slots: k.slots, big: !!k.big, clean: k.clean ?? 1, band: bandOf(z), special: k.special, bags: k.bags ?? 0 });
+    items.push({ z, value: trashValue(k.value), slots: k.slots, big: !!k.big, clean: k.clean ?? 1, band: bandOf(z), special: k.special, bags: k.bags ?? 0 });
   };
-  for (let i = 0; i < R.trashCount; i++) {
+  // Основне розкидане сміття, далі TRASH_EXTRA — зі своїм генератором (як у trash.ts)
+  const r2 = rng(R.seed ^ 0x2f6a1c3b);
+  const total = R.trashCount + Math.round(R.trashCount * TRASH_EXTRA);
+  for (let i = 0; i < total; i++) {
+    const rand = i < R.trashCount ? rand0 : r2;
     const z = 5 + Math.pow(rand(), 1.1) * (R.maxZ - 8);
     const ok = R.trash.filter((t) => t.minZ <= z);
-    let r = rand() * ok.reduce((s, t) => s + t.weight, 0);
-    const t = ok.find((t) => (r -= t.weight) <= 0) ?? ok[0];
+    const w = (t: (typeof ok)[number]) => trashWeight(t.weight, TRASH_STATS[t.model].value, z, R.maxZ);
+    let r = rand() * ok.reduce((s, t) => s + w(t), 0);
+    const t = ok.find((t) => (r -= w(t)) <= 0) ?? ok[0];
     push(t.model, z);
   }
   for (const s of R.salvage ?? []) push(s.model, s.z);

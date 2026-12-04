@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const ja: Dict = {
   title: 'Clean the Ocean',
+  introTitle: '海があなたを待っている！',
+  introText: 'ゴミが海を苦しめています。ゴミを集めてボートに届け、コインで装備を強化しよう。海がよみがえります。',
+  introGo: '潜ろう！',
+  tutDoneTitle: "トレーニング完了！",
+  tutDoneText: "さあ、海を探検して装備を強化し、海に命を取り戻そう！",
   regions: { bay: '入り江', reef: 'サンゴ礁', kelp: 'ケルプの森', harbor: '港', trench: '深海溝' },
   zones: {
     bay: ['浅瀬', '岩礁', '斜面', '深み'],
@@ -26,6 +31,8 @@ const ja: Dict = {
     grab: 'ゴミを拾おう',
     grabClick: 'クリック · 近くなら {key}',
     grabTap: 'ゴミをタップ',
+    grabMove: '{keys}で泳ぐ · ゴミをクリック',
+    grabMoveTouch: 'ジョイスティックで泳ぐ · ゴミをタップ',
     o2: '酸素に気をつけよう',
     o2Sub: '空気が続くうちにゴミを集める',
     deliver: 'ボートに戻ろう',

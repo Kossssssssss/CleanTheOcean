@@ -10,6 +10,7 @@ import {
   CLEANERS,
   netBonus,
   BAND_COUNT,
+  SPAWN_Z,
   bandOf,
   cleanlinessAt,
   cleanerCost,
@@ -243,7 +244,7 @@ function start(): void {
   let lampWarned = false;
   let sight = Infinity;
   let whaleHinted = false;
-  let modal: 'log' | 'settings' | 'faint' | 'win' | null = null;
+  let modal: 'log' | 'settings' | 'faint' | 'win' | 'intro' | null = null;
   let adPlaying = false;
   let resetArmed = false;
   let resetting = false;
@@ -268,7 +269,7 @@ function start(): void {
     else if (a === 'seal') helpers.addSeal(p);
     else if (a === 'dolphin') helpers.addDolphin(p);
   });
-  diver.place(0, ANCHORS[RS.anchor].z + 2.5);
+  diver.place(0, ANCHORS[RS.anchor].z + SPAWN_Z);
   helpers.setCleaners(RS.cleaners, diver.pos);
   audio.setMuted(S.muted);
   audio.setVolumes(S.music, S.sfx);
@@ -500,7 +501,7 @@ function start(): void {
     RS.anchor = i;
     deliverCargo();
     base = world.setBase(a.z);
-    diver.place(0, a.z + 2.5);
+    diver.place(0, a.z + SPAWN_Z);
     camYaw = 0;
     oxygen = stats.oxygen;
     battery = stats.lamp;
@@ -592,7 +593,7 @@ function start(): void {
       trash.restore(lostHaul);
       lostHaul = [];
       closeModal();
-    } else if (act === 'win:ok') closeModal();
+    } else if (act === 'win:ok' || act === 'intro:ok') closeModal();
     if (act.startsWith('tab:')) audio.play('click');
     hud.refreshShop();
   };
@@ -622,7 +623,6 @@ function start(): void {
       hud.onAction('log');
     } else if (e.code === 'KeyE' || e.code === 'KeyF') grabNearest();
     else if (e.code === 'KeyM') toggleMute();
-    else if (e.code === 'Escape' && (modal === 'log' || modal === 'settings')) closeModal();
   }, on);
   addEventListener('pointerdown', () => audio.unlock(), on);
 
@@ -652,6 +652,10 @@ function start(): void {
     cargo.length = 0;
     fullWarned = false;
     hud.toast(fmt(L.delivered, { n: gain }), 2.2, 'good');
+    const at = onScreen(world.intake, 0.5) ?? { x: view.w / 2, y: view.h * 0.6 };
+    // Монети нараховуються саме тут, при здачі: «+N» над кошиком і монетки летять у лічильник
+    hud.popAt(at.x, at.y, `+${gain} <i class="gi gi-coin"></i>`);
+    hud.flyCoins(at.x, at.y, gain);
     audio.play('suck');
     audio.play('deliver');
     bubbles.emit(world.intake, 14, 0.8);
@@ -871,7 +875,10 @@ function start(): void {
   let deliveries = 0;
   let tows = 0;
   const coach = new Coach(hud.coachEl, S.tips, ctl.signal);
+  // Після першої покупки — коротке «навчання завершено» (з паузою, щоб гравець побачив галочку й покупку)
+  let tutDoneIn = 0;
   coach.onDone = (id) => {
+    if (id === 'buy') tutDoneIn = 1.2;
     telemetry.track('tut', { step: id });
     S.tips = [...coach.done];
     markDirty();
@@ -908,6 +915,11 @@ function start(): void {
   if (S.tutorial >= 2 && !S.tips.length) for (const s of tutorial) if (s.core) coach.done.add(s.id);
   S.tips = [...coach.done];
   if (fresh) S.tutorial = 1;
+  // Перший запуск: одразу кажемо, навіщо збирати сміття (гра на паузі, доки не натиснуть «Пірнаймо!»)
+  if (fresh) {
+    modal = 'intro';
+    hud.showDialog(true, L.introTitle, L.introText, [{ act: 'intro:ok', label: L.introGo, primary: true }], 'sp-turtle');
+  }
   if (firstVisit) {
     const T = L.tut;
     coach.tip(ICON.waves, fmt(T.welcome, { region: L.regions[REGION.id] }), 4.5, fmt(T.welcomeSub, { mul: REGION.valueMul }));
@@ -1015,6 +1027,15 @@ function start(): void {
 
   const freeSlots = () => stats.cargo - cargoUsed() - trash.reserved;
 
+  /** Точка світу → координати гри на екрані (null — позаду камери чи за краєм). */
+  const popPt = new THREE.Vector3();
+  function onScreen(p: THREE.Vector3, dy = 0): { x: number; y: number } | null {
+    camera.updateMatrixWorld();
+    popPt.copy(p).setY(p.y + dy).project(camera);
+    if (popPt.z > 1 || Math.abs(popPt.x) > 1 || Math.abs(popPt.y) > 1) return null;
+    return { x: ((popPt.x + 1) / 2) * view.w, y: ((1 - popPt.y) / 2) * view.h };
+  }
+
   function collect(it: TrashItem): boolean {
     if (freeSlots() < it.slots) {
       hud.toast(L.bagFull, 2);
@@ -1097,9 +1118,9 @@ function start(): void {
     const yaw0 = camYaw;
     const pitch0 = camPitch;
     const look = input.takeLook();
-    if (look.x) camYaw = wrapAngle(camYaw - look.x * S.sens * (isTouch ? 8 / view.w : 0.003));
+    if (look.x) camYaw = wrapAngle(camYaw - look.x * S.sens * (isTouch ? 4.8 / view.w : 0.0018));
     // Мишку вперед — дивимось вище, аж до поверхні води; на себе — згори на дно
-    if (look.y) camPitch = clamp(camPitch + look.y * S.sens * (isTouch ? 3 / view.h : 0.0024), CAM_PITCH_MIN, CAM_PITCH_MAX);
+    if (look.y) camPitch = clamp(camPitch + look.y * S.sens * (isTouch ? 1.8 / view.h : 0.00144), CAM_PITCH_MIN, CAM_PITCH_MAX);
     const turn = input.turn;
     if (turn && !paused) camYaw = wrapAngle(camYaw - turn * dt * 2);
     looked += Math.abs(wrapAngle(camYaw - yaw0)) + Math.abs(camPitch - pitch0);
@@ -1108,6 +1129,12 @@ function start(): void {
     const iv = input.vector;
     if (goTo && (goTo.state !== 'idle' || iv.x !== 0 || iv.y !== 0 || towing || paused || faint > 0)) goTo = null;
     if (adUpgradeWait > 0 && (adUpgradeWait -= dt) <= 0) hud.refreshShop();
+    if (tutDoneIn > 0 && (tutDoneIn -= dt) <= 0) {
+      if (modal === null) {
+        modal = 'intro';
+        hud.showDialog(true, L.tutDoneTitle, L.tutDoneText, [{ act: 'intro:ok', label: L.introGo, primary: true }], 'party');
+      } else tutDoneIn = 0.5;
+    }
     const magnet = stats.magnet;
     const autoTarget = towing ? base : goTo ? goTo.pos : null;
     const px = diver.pos.x;
@@ -1293,13 +1320,18 @@ function start(): void {
       faint -= dt;
       if (faint <= 0.8 && !teleported) {
         teleported = true;
-        diver.place(0, ANCHORS[RS.anchor].z + 2.5);
+        diver.place(0, ANCHORS[RS.anchor].z + SPAWN_Z);
         camYaw = 0;
         oxygen = stats.oxygen;
         battery = stats.lamp;
         placeCamera(-1);
         const value = lostHaul.reduce((s, it) => s + it.value, 0);
-        if (value > 0 && platform.rewardedAvailable) {
+        if (value > 0 && !coach.done.has('buy')) {
+          // Новачок ще вчиться: улов не губиться — водолаз біля кошика, мішок здасться сам
+          cargo.push(...lostHaul);
+          lostHaul = [];
+          hud.toast(L.faintTitle, 2, 'warn');
+        } else if (value > 0 && platform.rewardedAvailable) {
           modal = 'faint';
           hud.showDialog(true, L.faintTitle, fmt(L.faintText, { n: value }), [
             { act: 'faint:keep', label: L.faintKeep, primary: true },

@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const ko: Dict = {
   title: 'Clean the Ocean',
+  introTitle: '바다가 당신을 기다려요!',
+  introText: '쓰레기가 바다를 숨 막히게 해요. 쓰레기를 모아 보트로 가져가 코인을 받고 장비를 업그레이드하세요. 바다가 다시 살아날 거예요.',
+  introGo: '잠수 시작!',
+  tutDoneTitle: "훈련 완료!",
+  tutDoneText: "이제 바다를 탐험하고 장비를 업그레이드해서 바다에 생명을 되찾아 주세요!",
   regions: { bay: '잔잔한 만', reef: '산호초', kelp: '켈프 숲', harbor: '항구', trench: '심해 해구' },
   zones: {
     bay: ['얕은 바다', '암초 지대', '비탈', '깊은 바다'],
@@ -26,6 +31,8 @@ const ko: Dict = {
     grab: '쓰레기를 주우세요',
     grabClick: '클릭 · 가까우면 {key}',
     grabTap: '쓰레기를 탭하세요',
+    grabMove: '{keys}로 헤엄 · 쓰레기 클릭',
+    grabMoveTouch: '조이스틱으로 헤엄 · 쓰레기 터치',
     o2: '산소에 주의하세요',
     o2Sub: '공기가 남아 있는 동안 쓰레기를 모으세요',
     deliver: '보트로 돌아가세요',

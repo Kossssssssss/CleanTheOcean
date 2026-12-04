@@ -1,7 +1,7 @@
 import { ICON } from './coach';
 import { iconize, noEmoji } from './emoji';
 import { L } from './i18n';
-import { view } from './view';
+import { toView, view } from './view';
 
 /** Розміри магазину — ті самі, що в style.css (.shop, .cards, .card). */
 const SHOP_MAX_W = 720;
@@ -42,7 +42,7 @@ export type SettingKey = 'music' | 'sfx' | 'sens';
 
 /** Межі повзунка чутливості камери, % від звичайної. */
 const SENS_MIN = 30;
-const SENS_MAX = 300;
+const SENS_MAX = 200;
 
 /** Рядок довідки: іконка (HTML) і текст (уже безпечний HTML). */
 const row = (icon: string, html: string) => `<div class="hrow"><span class="hic">${icon}</span><span>${html}</span></div>`;
@@ -74,6 +74,7 @@ export class Hud {
   private readonly toastQueue: { msg: string; sec: number; kind: string }[] = [];
   private toastGap = 0;
   private bump: Animation | null = null;
+  private hudEl!: HTMLElement;
   private lastCoins = -1;
   private shopOn = false;
   /** Ширина магазину: міряємо лише при зміні розміру екрана, а не щоразу (читання розкладки посеред кадру дороге). */
@@ -114,6 +115,7 @@ export class Hud {
       </div>`,
     );
     const hud = root.querySelector<HTMLElement>('.hud')!;
+    this.hudEl = hud;
     for (const k of [
       'o2', 'o2-fill', 'o2-head', 'o2h-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
       'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'set-modal', 'set-panel', 'dialog-modal', 'dialog-panel',
@@ -222,6 +224,52 @@ export class Hud {
 
   setMuted(m: boolean): void {
     this.el.mute.classList.toggle('off', m);
+  }
+
+  /** «+N» у точці екрана: злітає й тане. x, y — координати гри (як у setOxygenHead). */
+  popAt(x: number, y: number, html: string): void {
+    const el = document.createElement('div');
+    el.className = 'pop';
+    el.innerHTML = html;
+    el.style.left = `${x.toFixed(0)}px`;
+    el.style.top = `${y.toFixed(0)}px`;
+    this.hudEl.appendChild(el);
+    el.animate(
+      [
+        { transform: 'translate(-50%, -50%) scale(0.6)', opacity: 0 },
+        { transform: 'translate(-50%, -110%) scale(1.15)', opacity: 1, offset: 0.18 },
+        { transform: 'translate(-50%, -150%) scale(1)', opacity: 1, offset: 0.6 },
+        { transform: 'translate(-50%, -230%) scale(0.95)', opacity: 0 },
+      ],
+      { duration: 1100, easing: 'ease-out' },
+    ).onfinish = () => el.remove();
+  }
+
+  /** Монетки летять від точки (кошик) до лічильника монет. */
+  flyCoins(x: number, y: number, n: number): void {
+    // Центр іконки монет у координатах гри (toView враховує поворот екрана телефона й zoom панелі)
+    const r = this.el.coins.querySelector<HTMLElement>('.gi')!.getBoundingClientRect();
+    const { x: tx, y: ty } = toView(r.x + r.width / 2, r.y + r.height / 2);
+    const count = Math.min(8, Math.max(3, Math.round(n / 4)));
+    for (let i = 0; i < count; i++) {
+      const el = document.createElement('i');
+      el.className = 'gi gi-coin fly-coin';
+      this.hudEl.appendChild(el);
+      const sx = x + (Math.random() - 0.5) * 60;
+      const sy = y + (Math.random() - 0.5) * 40;
+      const mx = (sx + tx) / 2 + (Math.random() - 0.5) * 120;
+      const my = Math.min(sy, ty) - 40 - Math.random() * 60;
+      const at = (px: number, py: number, k: number) => `translate(${px.toFixed(0)}px, ${py.toFixed(0)}px) translate(-50%, -50%) scale(${k})`;
+      el.animate(
+        [
+          { transform: at(x, y, 0.3), opacity: 0 },
+          { transform: at(sx, sy, 1.1), opacity: 1, offset: 0.25 },
+          { transform: at(mx, my, 1), opacity: 1, offset: 0.6 },
+          { transform: at(tx, ty, 0.7), opacity: 0.9 },
+        ],
+        { duration: 800, delay: i * 70, easing: 'ease-in', fill: 'backwards' },
+      ).onfinish = () => el.remove();
+    }
   }
 
   toast(msg: string, sec = 2.4, kind = ''): void {

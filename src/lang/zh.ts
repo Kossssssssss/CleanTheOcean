@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const zh: Dict = {
   title: 'Clean the Ocean',
+  introTitle: '海洋需要你！',
+  introText: '垃圾正让大海窒息。收集垃圾，送到船上换金币，升级装备——让海洋重获生机。',
+  introGo: '下潜吧！',
+  tutDoneTitle: "训练完成！",
+  tutDoneText: "现在去探索大海、升级装备，让海洋重获生机吧！",
   regions: { bay: '海湾', reef: '珊瑚礁', kelp: '海藻森林', harbor: '港口', trench: '深海海沟' },
   zones: {
     bay: ['浅滩', '礁石区', '斜坡', '深水区'],
@@ -26,6 +31,8 @@ const zh: Dict = {
     grab: '捡起垃圾',
     grabClick: '点击它 · 靠近时按 {key}',
     grabTap: '轻点垃圾',
+    grabMove: '用 {keys} 游动 · 点击垃圾',
+    grabMoveTouch: '摇杆游动 · 点击垃圾',
     o2: '注意氧气',
     o2Sub: '趁空气还够，多收集垃圾',
     deliver: '游回船边',

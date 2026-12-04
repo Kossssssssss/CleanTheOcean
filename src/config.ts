@@ -9,6 +9,9 @@ const BASE_WORLD = {
   hover: 1.1,
 };
 
+/** Де з'являється водолаз: на стільки метрів попереду станції (вздовж z). */
+export const SPAWN_Z = 4.5;
+
 export const BAND_COUNT = 4;
 
 export function clamp(v: number, a: number, b: number): number {
@@ -45,9 +48,9 @@ export interface UpgradeDef {
 
 export const UPGRADES: UpgradeDef[] = [
   { id: 'oxygen', costs: [[16, 22, 30, 40, 52, 66, 82, 100], [380, 480], [740, 880], [1100, 1300], [1700]] },
-  { id: 'cargo', costs: [[14, 18, 26, 36, 48, 62, 78, 96], [340, 440], [680, 820], [1000, 1200], [1600]] },
+  { id: 'cargo', costs: [[1, 18, 26, 36, 48, 62, 78, 96], [340, 440], [680, 820], [1000, 1200], [1600]] },
   { id: 'speed', costs: [[20, 30, 42, 56, 72, 90], [400, 500], [860], [1250]] },
-  { id: 'magnet', costs: [[40, 55, 70, 90, 110, 130], [420, 540], [880], [1300]] },
+  { id: 'magnet', costs: [[26, 45, 65, 90, 110, 130], [420, 540], [880], [1300]] },
   // Гідрокостюм з'являється в магазині, коли гравець дістався холодного моря
   { id: 'suit', costs: [[], [], [250, 400, 580, 800]] },
   // Надувні мішки й розпилювач — у гавані; рівень мішків = скільки їх береш у пірнання
@@ -94,7 +97,7 @@ export type Levels = Record<UpgradeId, number>;
 export function statsFor(l: Levels) {
   return {
     oxygen: 30 + 8 * l.oxygen, // секунд на мілині
-    cargo: 8 + 3 * l.cargo, // місць у мішку
+    cargo: 5 + 3 * l.cargo, // місць у мішку: спершу 5, після першого покращення 8
     speed: 5 * (1 + 0.12 * l.speed), // м/с
     magnet: l.magnet ? 1.2 + 0.5 * l.magnet : 0, // радіус автосітки, м (0 — збираємо лише рукою)
     lamp: 40 + 15 * l.lamp, // секунд заряду ліхтаря
@@ -165,22 +168,40 @@ export const TRASH_STATS: Record<string, TrashStats> = {
   trash_can: { slots: 1, value: 1, float: 0.1 },
   trash_bag: { slots: 1, value: 2, float: 0.7 },
   trash_rings: { slots: 1, value: 2, float: 0.8 },
-  trash_tire: { slots: 1, value: 4, float: 0, big: true },
-  trash_barrel: { slots: 1, value: 7, float: 0, big: true },
+  trash_tire: { slots: 1, value: 6, float: 0, big: true },
+  trash_barrel: { slots: 1, value: 10, float: 0, big: true },
   trash_flipflop: { slots: 1, value: 1, float: 0.6 },
   trash_sunscreen: { slots: 1, value: 1, float: 0.3 },
-  trash_line: { slots: 1, value: 2, float: 0.5 },
-  trash_buoy: { slots: 1, value: 2, float: 0.9 },
-  trash_crate: { slots: 1, value: 4, float: 0, big: true },
-  trash_trap: { slots: 1, value: 5, float: 0, big: true },
-  trash_lightstick: { slots: 1, value: 2, float: 0.3 },
-  heavy_car: { slots: 0, value: 10, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
-  heavy_container: { slots: 0, value: 14, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
-  oil_slick: { slots: 0, value: 8, float: 1, clean: 3, special: 'oil', size: 1, radius: 1.5, height: 0 },
+  trash_line: { slots: 1, value: 3, float: 0.5 },
+  trash_buoy: { slots: 1, value: 3, float: 0.9 },
+  trash_crate: { slots: 1, value: 6, float: 0, big: true },
+  trash_trap: { slots: 1, value: 8, float: 0, big: true },
+  trash_lightstick: { slots: 1, value: 3, float: 0.3 },
+  heavy_car: { slots: 0, value: 20, float: 0, clean: 4, special: 'lift', bags: 1, size: 1, radius: 2.1, height: 1.45, tints: [0xb8402e, 0x2e62aa, 0xe0dcd0, 0x3a7a4a, 0xd8a030] },
+  heavy_container: { slots: 0, value: 28, float: 0, clean: 6, special: 'lift', bags: 2, size: 1, radius: 3, height: 2.6, tints: [0xc0392b, 0x1f6fb2, 0x2e8b57, 0xe67e22, 0x8a949a] },
+  oil_slick: { slots: 0, value: 16, float: 1, clean: 3, special: 'oil', size: 1, radius: 1.5, height: 0 },
 };
 
+/**
+ * Купи сміття на дні, крім розкиданого: одна перед кожним якорем (видно одразу з човна) і кілька в кожному поясі.
+ * size — скільки предметів у купі (від / до), radius — розмір купи, м.
+ */
+/** Скільки ще розкиданого сміття понад REGION.trashCount (частка). */
+export const TRASH_EXTRA = 0.6;
+export const PILES = { perBand: 2, size: [8, 12] as const, anchorSize: [12, 15] as const, radius: 2.4 };
+
 /** Ціна предмета: що далі від берега й що дальше море, то дорожче. */
-export const trashValue = (base: number, z: number) => Math.max(1, Math.round(base * (1 + z / 45) * REGION.valueMul));
+/**
+ * Як часто трапляється вид сміття на відстані z: біля берега — частіше дешеве, що далі й глибше — то більше дорогого.
+ * value — базова ціна предмета (TRASH_STATS); maxZ — довжина моря. Той самий розподіл і в scripts/balance.ts.
+ */
+export function trashWeight(weight: number, value: number, z: number, maxZ: number): number {
+  const t = -1.2 + 2.6 * clamp(z / maxZ, 0, 1);
+  return weight * Math.pow(value / 2, t);
+}
+
+/** Ціна предмета стала (лише множник моря); що далі від берега — то частіше трапляється дороге (див. trashWeight). */
+export const trashValue = (base: number) => Math.max(1, Math.round(base * REGION.valueMul));
 
 // ---------- збирання рукою і рівень за рекламу ----------
 
@@ -277,7 +298,7 @@ export interface SpeciesDef {
 }
 
 const BAY_SPECIES: SpeciesDef[] = [
-  { id: 'sardine', band: 0, at: 0.1, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 2, scale: 0.5, height: 2 } },
+  { id: 'sardine', band: 0, at: 0.05, color: 0x2d6a82, look: { model: 'fish_sardine', behavior: 'school', count: 30, groups: 2, scale: 0.5, height: 2 } },
   { id: 'cleaner', band: 0, at: 0.3, color: 0x3aa0ff },
   { id: 'clown', band: 0, at: 0.45, color: 0xff7a1a, look: { model: 'fish_clown', behavior: 'wander', count: 10, groups: 5, scale: 0.55, height: 1.1 } },
   { id: 'crab', band: 0, at: 0.7, color: 0xd8452e, look: { model: 'crab', behavior: 'floor', count: 8, groups: 8, scale: 0.42, height: 0 } },

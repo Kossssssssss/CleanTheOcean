@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const cs: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'Oceán tě potřebuje!',
+  introText: 'Odpad dusí moře. Sbírej ho, nos ho na loď za mince a vylepšuj vybavení — a oceán znovu ožije.',
+  introGo: 'Do vody!',
+  tutDoneTitle: "Výcvik dokončen!",
+  tutDoneText: "Teď prozkoumej moře, vylepšuj vybavení a vrať oceánu život!",
   regions: { bay: 'Zátoka', reef: 'Korálový útes', kelp: 'Les chaluh', harbor: 'Přístav', trench: 'Hlubinný příkop' },
   zones: {
     bay: ['Mělčina', 'Útesy', 'Svah', 'Hlubina'],
@@ -26,6 +31,8 @@ const cs: Dict = {
     grab: 'Seber odpadky',
     grabClick: 'klikni na ně · {key}, když jsi blízko',
     grabTap: 'ťukni na ně',
+    grabMove: 'plav pomocí {keys} · klikni na odpad',
+    grabMoveTouch: 'joystick – plavání · ťukni na odpad',
     o2: 'Hlídej si kyslík',
     o2Sub: 'sbírej odpadky, dokud ti stačí vzduch',
     deliver: 'Plav zpátky k lodi',

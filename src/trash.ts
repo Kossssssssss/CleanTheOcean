@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { WORLD, BAND_COUNT, REGION, TRASH_STATS, bandOf, trashValue, type TrashSpawn, type TrashStats } from './config';
-import { heightAt } from './world';
+import { WORLD, BAND_COUNT, BAND_LEN, PILES, REGION, SPAWN_Z, TRASH_EXTRA, TRASH_STATS, bandOf, trashValue, trashWeight, type TrashSpawn, type TrashStats } from './config';
+import { heightAt, mulberry32 } from './world';
 import { glows, model } from './assets';
 import { modelMaterial } from './water';
 import { clearOf } from './wreck';
@@ -111,30 +111,7 @@ export class TrashField {
     this.kinds = [...REGION.trash, ...extra].map((t) => ({ ...t, ...TRASH_STATS[t.model] }));
     const perKind = this.kinds.map(() => 0);
     const e = new THREE.Euler();
-    for (let i = 0; i < count; i++) {
-      // Густіше біля берега — перші покращення мають прийти швидко
-      let z = 5 + Math.pow(rand(), 1.1) * (WORLD.maxZ - 8);
-      let x = (rand() * 2 - 1) * (WORLD.halfWidth - 7);
-      [x, z] = clearOf(x, z, 0.8); // не в стінці корабля чи палі
-      const kind = pickKind(this.kinds, z, rand);
-      const k = this.kinds[kind];
-      const floats = rand() < k.float;
-      // Легке сміття дрейфує низько над дном, на висоті водолаза — не здається, що треба спливати
-      const lift = floats ? 1.1 + rand() * 1.3 : 0.15;
-      const drift: TrashItem['drift'] = floats ? [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28] : null;
-      const at = (x: number, z: number) => (floats ? Math.min(heightAt(x, z) + lift, WORLD.surfaceY - 0.6) : heightAt(x, z) + lift);
-      // Не всередині каміння: те, що лежить, — обабіч каменя; те, що дрейфує, — на своїй висоті, з запасом на розмах дрейфу
-      for (let n = 0; n < 2; n++) {
-        if (drift) {
-          const y = at(x, z);
-          [x, z] = clearOfRocks(x, z, Math.hypot(drift[0], drift[1]) + 0.3, y - 0.5, y + 0.5);
-        } else [x, z] = clearOfRocks(x, z, 0.5);
-        [x, z] = clearOf(x, z, 0.8);
-      }
-      const home = new THREE.Vector3(x, at(x, z), z);
-      e.set((rand() - 0.5) * 0.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.6);
-      this.add(kind, home, z, e, drift, perKind);
-    }
+    for (let i = 0; i < count; i++) this.scatter(rand, e, perKind);
     for (const s of salvage) {
       const kind = this.kinds.findIndex((k) => k.model === s.model);
       const k = this.kinds[kind];
@@ -144,9 +121,13 @@ export class TrashField {
       e.set((rand() - 0.5) * 0.1, rand() * Math.PI * 2, (rand() - 0.5) * 0.1);
       this.add(kind, home, s.z, e, drift, perKind);
     }
+    this.spawnPiles(perKind);
+    // Додаткове розкидане сміття — після решти й зі своїм генератором: id наявного сміття в збереженнях не зсуваються
+    const r2 = mulberry32(REGION.seed ^ 0x2f6a1c3b);
+    for (let i = 0, n = Math.round(count * TRASH_EXTRA); i < n; i++) this.scatter(r2, e, perKind);
     // Світлові палички з ярусного лову світяться самі — їх видно й у темряві
     const glow = this.kinds.some((k) => glows(k.model));
-    const mat = modelMaterial({ caustics: true, ...(glow ? { glow: 1.4 } : {}) }, { emissive: 0x2a2a2a });
+    const mat = modelMaterial({ caustics: true, rim: 0.9, ...(glow ? { glow: 1.4 } : {}) }, { emissive: 0x2a2a2a });
     const oilMat = modelMaterial({ caustics: false }, { transparent: true, opacity: 0.9 });
     this.kinds.forEach((k, i) => {
       const m = new CulledMesh(model(k.model), k.special === 'oil' ? oilMat : mat, perKind[i]);
@@ -185,6 +166,68 @@ export class TrashField {
     scene.add(glints);
   }
 
+  /** Одне розкидане сміття: випадкове місце (густіше біля берега), вид за відстанню, легке — дрейфує. */
+  private scatter(rand: () => number, e: THREE.Euler, perKind: number[]): void {
+    // Густіше біля берега — перші покращення мають прийти швидко
+    let z = 5 + Math.pow(rand(), 1.1) * (WORLD.maxZ - 8);
+    let x = (rand() * 2 - 1) * (WORLD.halfWidth - 7);
+    [x, z] = clearOfSpawn(x, z);
+    [x, z] = clearOf(x, z, 0.8); // не в стінці корабля чи палі
+    const kind = pickKind(this.kinds, z, rand);
+    const k = this.kinds[kind];
+    const floats = rand() < k.float;
+    // Легке сміття дрейфує низько над дном, на висоті водолаза — не здається, що треба спливати
+    const lift = floats ? 1.1 + rand() * 1.3 : 0.15;
+    const drift: TrashItem['drift'] = floats ? [0.8 + rand() * 1.6, 0.8 + rand() * 1.6, 0.08 + rand() * 0.1, rand() * 6.28] : null;
+    const at = (x: number, z: number) => (floats ? Math.min(heightAt(x, z) + lift, WORLD.surfaceY - 0.6) : heightAt(x, z) + lift);
+    // Не всередині каміння: те, що лежить, — обабіч каменя; те, що дрейфує, — на своїй висоті, з запасом на розмах дрейфу
+    for (let n = 0; n < 2; n++) {
+      if (drift) {
+        const y = at(x, z);
+        [x, z] = clearOfRocks(x, z, Math.hypot(drift[0], drift[1]) + 0.3, y - 0.5, y + 0.5);
+      } else [x, z] = clearOfRocks(x, z, 0.5);
+      [x, z] = clearOf(x, z, 0.8);
+    }
+    const home = new THREE.Vector3(x, at(x, z), z);
+    e.set((rand() - 0.5) * 0.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.6);
+    this.add(kind, home, z, e, drift, perKind);
+  }
+
+  /**
+   * Купи сміття (PILES): одразу видно, що прибирати, і з купи швидко набирається мішок.
+   * Додаються після решти й мають власний генератор: id наявного сміття в збереженнях і решта світу не зсуваються.
+   */
+  private spawnPiles(perKind: number[]): void {
+    const r = mulberry32(REGION.seed ^ 0x5bd1e995);
+    const e = new THREE.Euler();
+    const piles: { x: number; z: number; size: readonly [number, number] }[] = REGION.anchors.map((a) => ({
+      x: -4 - r() * 2, // на екрані правіше від шланга станції — щоб його не закривав
+      z: a.z + 17 + r() * 2, // за кілька секунд пливу від водолаза — не впритул
+      size: PILES.anchorSize,
+    }));
+    for (let b = 0; b < BAND_COUNT; b++)
+      for (let j = 0; j < PILES.perBand; j++)
+        piles.push({ x: (r() * 2 - 1) * (WORLD.halfWidth - 10), z: (b + 0.15 + r() * 0.7) * BAND_LEN, size: PILES.size });
+    for (const p of piles) {
+      const cz = Math.min(p.z, WORLD.maxZ - 4);
+      const n = p.size[0] + Math.floor(r() * (p.size[1] - p.size[0] + 1));
+      for (let i = 0; i < n; i++) {
+        const a = r() * Math.PI * 2;
+        const d = Math.sqrt(r()) * PILES.radius;
+        let x = p.x + Math.cos(a) * d;
+        let z = cz + Math.sin(a) * d;
+        [x, z] = clearOfSpawn(x, z);
+        [x, z] = clearOfRocks(x, z, 0.5);
+        [x, z] = clearOf(x, z, 0.8);
+        const kind = pickKind(this.kinds, z, r);
+        // Ближче до середини — вище: купа, а не рівний шар
+        const home = new THREE.Vector3(x, heightAt(x, z) + 0.15 + (1 - d / PILES.radius) * 0.4 * r(), z);
+        e.set((r() - 0.5) * 1.2, r() * Math.PI * 2, (r() - 0.5) * 1.2);
+        this.add(kind, home, z, e, null, perKind);
+      }
+    }
+  }
+
   private add(kind: number, home: THREE.Vector3, z: number, e: THREE.Euler, drift: TrashItem['drift'], perKind: number[]): void {
     const k = this.kinds[kind];
     const band = bandOf(z);
@@ -200,7 +243,7 @@ export class TrashField {
       quat,
       base: quat.clone(),
       band,
-      value: trashValue(k.value, z),
+      value: trashValue(k.value),
       slots: k.slots,
       big: !!k.big,
       state: 'idle',
@@ -504,12 +547,29 @@ export class TrashField {
 
 function pickKind(kinds: TrashKind[], z: number, rand: () => number): number {
   let total = 0;
-  for (const k of kinds) if (k.minZ <= z) total += k.weight;
+  const w = kinds.map((k) => (k.minZ <= z ? trashWeight(k.weight, k.value, z, WORLD.maxZ) : 0));
+  for (const x of w) total += x;
   let r = rand() * total;
   for (let i = 0; i < kinds.length; i++) {
-    if (kinds[i].minZ > z) continue;
-    r -= kinds[i].weight;
+    if (!w[i]) continue;
+    r -= w[i];
     if (r <= 0) return i;
   }
   return 0;
+}
+
+/** Біля місця появи водолаза (перед кожною станцією) сміття немає: до першого треба трохи пропливти. */
+const SPAWN_CLEAR = 11;
+function clearOfSpawn(x: number, z: number): [number, number] {
+  for (const a of REGION.anchors) {
+    const sz = a.z + SPAWN_Z;
+    const dx = x;
+    const dz = z - sz;
+    const d = Math.hypot(dx, dz);
+    if (d >= SPAWN_CLEAR) continue;
+    // Відсуваємо назовні, зберігаючи розкид: 0…R → R…1.6R; прямо на точці появи — уперед
+    const k = d > 1e-3 ? (SPAWN_CLEAR + d * 0.6) / d : 0;
+    return d > 1e-3 ? [dx * k, sz + dz * k] : [0, sz + SPAWN_CLEAR];
+  }
+  return [x, z];
 }

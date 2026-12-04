@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const ro: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'Oceanul are nevoie de tine!',
+  introText: 'Gunoaiele sufocă marea. Adună-le, du-le la barcă pentru monede și îmbunătățește-ți echipamentul — iar oceanul va prinde din nou viață.',
+  introGo: 'La apă!',
+  tutDoneTitle: "Antrenament încheiat!",
+  tutDoneText: "Acum explorează marea, îmbunătățește-ți echipamentul și readu oceanul la viață!",
   regions: { bay: 'Golful', reef: 'Reciful de corali', kelp: 'Pădurea de alge', harbor: 'Portul', trench: 'Fosa adâncă' },
   zones: {
     bay: ['Apele mici', 'Recifele', 'Panta', 'Adâncul'],
@@ -26,6 +31,8 @@ const ro: Dict = {
     grab: 'Adună gunoiul',
     grabClick: 'dă clic pe el · {key} când ești aproape',
     grabTap: 'atinge-l',
+    grabMove: 'înoată cu {keys} · dă clic pe gunoi',
+    grabMoveTouch: 'joystick pentru înot · atinge gunoiul',
     o2: 'Ai grijă la oxigen',
     o2Sub: 'adună gunoi cât timp ai aer',
     deliver: 'Înoată înapoi la barcă',

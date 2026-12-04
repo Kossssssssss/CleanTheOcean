@@ -1,4 +1,4 @@
-import { ICON, key, keyName, wasd, type Step } from './coach';
+import { ICON, keyName, wasd, type Step } from './coach';
 import { REGION_IDS, type RegionId } from './config';
 import type { ShopTab } from './hud';
 import { L, fmt } from './i18n';
@@ -49,56 +49,26 @@ const tabSel = (t: ShopTab) => `.tabs [data-act="tab:${t}"]`;
 const cardOrTab = (c: TutorCtx, t: ShopTab, card: string) => (c.tab() === t ? card : tabSel(t));
 
 /**
- * Кроки туторіалу по порядку. Спершу вступ (core): плисти → роззирнутись → підібрати → кисень → здати →
- * назбирати на покращення → купити → знову по сміття. Далі — поради, коли стає доступне щось нове
+ * Кроки туторіалу по порядку. Спершу вступ (core): підібрати сміття → здати на човні → купити покращення. Далі — поради, коли стає доступне щось нове
  * (автосітка, риби-прибиральники, якір далі, нове море); про магазин — з підсвіткою вкладки біля човна.
  */
 export function tutorialSteps(c: TutorCtx): Step[] {
   const T = L.tut;
-  let look0 = 0;
   let deliveries0 = 0;
   const steps: Step[] = [
     {
-      id: 'move',
-      core: true,
-      min: 1.2,
-      done: () => c.swum() >= 8,
-      view: () => ({
-        icon: c.touch ? ICON.joystick : wasd(),
-        text: T.move,
-        sub: c.touch ? T.moveTouch : fmt(T.moveKeys, { keys: ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(keyName).join('') }),
-        focus: c.touch ? '.joy-base.home' : null,
-      }),
-    },
-    {
-      id: 'look',
-      core: true,
-      min: 1,
-      start: () => (look0 = c.looked()),
-      done: () => c.looked() - look0 >= 1.2,
-      view: () => ({
-        icon: c.touch ? ICON.swipe : ICON.mouseLook,
-        text: T.look,
-        sub: c.touch ? T.lookTouch : !c.lockAvailable() ? fmt(T.lookDrag, { q: keyName('KeyQ'), r: keyName('KeyR') }) : c.locked() ? T.lookMouse : T.lookClick,
-      }),
-    },
-    {
+      // Плавання й збирання разом: досить підібрати одне — перше покращення коштує 1 монету
       id: 'grab',
       core: true,
-      done: () => c.picked() >= 2,
+      min: 1.5,
+      done: () => c.picked() > 0 || c.deliveries() > 0,
       arrow: () => 'trash',
       view: () => ({
-        icon: c.touch ? ICON.tap : ICON.mouse,
+        icon: c.touch ? ICON.joystick : wasd(),
         text: T.grab,
-        sub: c.touch ? T.grabTap : fmt(T.grabClick, { key: key('KeyE') }),
+        sub: c.touch ? T.grabMoveTouch : fmt(T.grabMove, { keys: ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(keyName).join('') }),
+        focus: c.touch ? '.joy-base.home' : null,
       }),
-    },
-    {
-      id: 'o2',
-      core: true,
-      min: 3,
-      done: () => c.cargo() >= 0.75 || c.oxygen() <= 0.5,
-      view: () => ({ icon: ICON.o2, text: T.o2, sub: T.o2Sub, focus: '.o2' }),
     },
     {
       id: 'deliver',
@@ -109,33 +79,22 @@ export function tutorialSteps(c: TutorCtx): Step[] {
       view: () => ({ icon: ICON.deliver, text: T.deliver, sub: T.deliverSub }),
     },
     {
-      id: 'more',
-      core: true,
-      done: () => c.coins() >= c.cheapest(),
-      view: () => ({ icon: ICON.coin, text: T.more, sub: fmt(T.moreSub, { n: c.coins(), cost: c.cheapest() }), focus: '.coins' }),
-    },
-    {
+      // Бракує монет — «збери ще» з лічильником; вистачає — до човна й купити
       id: 'buy',
       core: true,
       done: () => c.bought() > 0,
-      arrow: () => (c.atBase() ? null : 'base'),
+      arrow: () => (c.coins() < c.cheapest() || c.atBase() ? null : 'base'),
       view: () =>
-        c.atBase()
-          ? {
-              icon: ICON.upgrade,
-              text: T.buy,
-              sub: T.buySub,
-              focus: document.querySelector('.shop .card.buy') ? '.shop .card.buy' : tabSel('gear'),
-            }
-          : { icon: ICON.upgrade, text: T.buyAway, sub: T.buyAwaySub },
-    },
-    {
-      id: 'again',
-      core: true,
-      min: 2,
-      max: 10,
-      done: () => !c.atBase(),
-      view: () => ({ icon: ICON.waves, text: T.again, sub: T.againSub }),
+        c.coins() < c.cheapest()
+          ? { icon: ICON.coin, text: T.more, sub: fmt(T.moreSub, { n: c.coins(), cost: c.cheapest() }), focus: '.coins' }
+          : c.atBase()
+            ? {
+                icon: ICON.upgrade,
+                text: T.buy,
+                sub: T.buySub,
+                focus: document.querySelector('.shop .card.buy') ? '.shop .card.buy' : tabSel('gear'),
+              }
+            : { icon: ICON.upgrade, text: T.buyAway, sub: T.buyAwaySub },
     },
     {
       id: 'autonet',

@@ -2,6 +2,11 @@ import type { Dict } from './en';
 
 const nl: Dict = {
   title: 'Clean the Ocean',
+  introTitle: 'De oceaan heeft je nodig!',
+  introText: 'Afval verstikt de zee. Verzamel het, breng het naar de boot voor munten en verbeter je uitrusting — en de oceaan komt weer tot leven.',
+  introGo: 'Duiken!',
+  tutDoneTitle: "Training voltooid!",
+  tutDoneText: "Verken nu de zee, verbeter je uitrusting en breng de oceaan weer tot leven!",
   regions: { bay: 'De Baai', reef: 'Koraalrif', kelp: 'Kelpwoud', harbor: 'De Haven', trench: 'Diepzeetrog' },
   zones: {
     bay: ['Ondiepte', 'Riffen', 'Helling', 'Diepte'],
@@ -26,6 +31,8 @@ const nl: Dict = {
     grab: 'Raap afval op',
     grabClick: 'klik erop · {key} als je dichtbij bent',
     grabTap: 'tik erop',
+    grabMove: 'zwem met {keys} · klik op het afval',
+    grabMoveTouch: 'joystick om te zwemmen · tik op het afval',
     o2: 'Let op je zuurstof',
     o2Sub: 'verzamel afval zolang je lucht hebt',
     deliver: 'Zwem terug naar de boot',

@@ -38,9 +38,9 @@ export interface Step {
 /** Скільки секунд порада про магазин висить, поки водолаз далеко від кошика. */
 const ANNOUNCE = 4.5;
 /** Галочка «виконано» перед тим, як підказка зникне. */
-const OK_TIME = 0.85;
-const OUT_TIME = 0.3;
-const GAP = 0.35;
+const OK_TIME = 0.5;
+const OUT_TIME = 0.2;
+const GAP = 0.1;
 
 const svg = (body: string, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 
@@ -111,7 +111,7 @@ export class Coach {
   private cur: Step | null = null;
   private phase: 'show' | 'ok' | 'out' | 'idle' = 'idle';
   private phaseT = 0;
-  private gap = 1.2;
+  private gap = 0; // перша картка — одразу, щойно гравець натиснув «Пірнаймо!»
   private tipN = 0;
   private focused: Element | null = null;
   private readonly iconEl: HTMLElement;
