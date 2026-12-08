@@ -2,6 +2,7 @@
 // Як у Sky Post: жодного id гравця, пристрою чи сесії — лише назва події, море, час гри й параметри; і нічого не зберігаємо
 // на пристрої саме для аналітики. «Уперше» виводиться зі збереження гри, «за сесію» — з пам'яті сторінки.
 // Кінець сесії — подія exit (вкладку сховали чи закрили), повернення — back; справжні виходи = exit мінус back.
+// Пристрій (d: pc | touch — як керує гра) — у кожній пачці; подія boot іде ще з index.html (vite.config.ts, bootBeacon).
 // У dev, з ?debug чи ?noanalytics — лише в консоль.
 
 type Data = Record<string, string | number | boolean | null>;
@@ -18,11 +19,15 @@ const MAX_QUEUE = 200;
 const OLD_UID_KEY = 'cto-uid';
 
 let plat = 'web';
+/** Пристрій так само, як його визначає гра (src/main.ts, isTouch). */
+const dev = matchMedia('(pointer: coarse)').matches ? 'touch' : 'pc';
 let started = false;
 /** Остання подія гри (для exit: що гравець зробив перед виходом). */
 let last = '';
 let hidden = false;
 let ctx: () => { region: string | null; gt: number | null } = () => ({ region: null, gt: null });
+/** Стан гри в момент виходу (крок туторіалу, кисень, мішок…). */
+let exitInfo: () => Data = () => ({});
 const queue: Row[] = [];
 let timer = 0;
 
@@ -30,7 +35,7 @@ function send(useBeacon: boolean): void {
   if (!queue.length || !started || OFF) return;
   const now = performance.now();
   const e = queue.splice(0).map(([ev, at, region, gt, data]) => [ev, Math.round(now - at), region, gt, data]);
-  const body = JSON.stringify({ v: __BUILD__, p: plat, e });
+  const body = JSON.stringify({ v: __BUILD__, p: plat, d: dev, e });
   // text/plain — «простий» запит без CORS-preflight
   if (useBeacon && navigator.sendBeacon?.(ENDPOINT, new Blob([body], { type: 'text/plain' }))) return;
   fetch(ENDPOINT, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'text/plain' } }).catch(() => undefined);
@@ -43,7 +48,13 @@ function onHide(): void {
   if (hidden) return;
   hidden = true;
   // Вкладку могли закрити: exit і все, що назбиралось, — зараз
-  telemetry.track('exit', { sec: sec(), last: last || null });
+  let info: Data = {};
+  try {
+    info = exitInfo();
+  } catch {
+    // Гра саме перебудовується (перехід між морями) — без подробиць
+  }
+  telemetry.track('exit', { sec: sec(), last: last || null, ...info });
   send(true);
 }
 
@@ -73,6 +84,11 @@ export const telemetry = {
   /** Звідки брати море й загальний час гри для кожної події. */
   context(fn: typeof ctx): void {
     ctx = fn;
+  },
+
+  /** Що додати до exit: стан гри, щоб відрізнити «пішов AFK», «загубився», «гальмувало», «не зрозумів туторіал». */
+  onExit(fn: typeof exitInfo): void {
+    exitInfo = fn;
   },
 
   /** Поточне море (для міток Sentry). */

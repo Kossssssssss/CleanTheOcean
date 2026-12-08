@@ -39,7 +39,50 @@ const FUNNEL = [
   ['10 кит врятований', `ev = 'rescue' AND ${J('animal')} = 'whale'`],
 ];
 
+/** Пристрій події: 0 — ПК, 1 — сенсорний (m з 8.12; раніше — touch зі start / ready). */
+const DEV = `COALESCE(${J('m')}, ${J('touch')})`;
+/** Інтервал першої хвилини для секунди x (від першого кадру). */
+const EDGES = [15, 30, 45, 60, 90, 120];
+const bucket = (x) =>
+  `CASE ${EDGES.map((e, i) => `WHEN ${x} < ${e} THEN '${i + 1}) ${i ? EDGES[i - 1] : 0}–${e} с'`).join(' ')} ELSE '7) 120+ с' END`;
+
 const reports = [
+  [
+    'Відкрили сторінку (boot) → перший кадр (ready); m: 0 — ПК, 1 — сенсорний',
+    `SELECT ${DEV} AS m, SUM(ev = 'boot') AS boot, SUM(ev = 'ready') AS ready
+     FROM events WHERE ev IN ('boot', 'ready') AND ts > ${since} GROUP BY m ORDER BY m`,
+  ],
+  [
+    'Перша хвилина нового гравця: що зробили вперше (t — секунди від першого кадру, медіана)',
+    `WITH s AS (SELECT ev, ${DEV} AS m, ${J('t')} AS t FROM events WHERE ev GLOB 'fm_*' AND ev != 'fm_tick' AND ts > ${since}),
+       r AS (SELECT ev, m, t, ROW_NUMBER() OVER (PARTITION BY ev, m ORDER BY t) AS i, COUNT(*) OVER (PARTITION BY ev, m) AS n FROM s)
+     SELECT ev, m, n AS times, t AS median_t FROM r WHERE i = n / 2 + 1 ORDER BY m, median_t`,
+  ],
+  [
+    'Перша хвилина: як (move — keys / stick, look — mouse / lock / touch / keys, pick — click / key / goto / net)',
+    `SELECT ev, ${DEV} AS m, ${J('how')} AS how, COUNT(*) AS n FROM events
+     WHERE ev GLOB 'fm_*' AND ${J('how')} IS NOT NULL AND ts > ${since} GROUP BY ev, m, how ORDER BY ev, m, n DESC`,
+  ],
+  [
+    'Перша хвилина: зрізи (скільки ще грають на t с і що з ними)',
+    `SELECT ${DEV} AS m, ${J('t')} AS t, COUNT(*) AS playing, ROUND(AVG(${J('picked')}), 1) AS avg_picked,
+       SUM(${J('picked')} = 0) AS nothing, SUM(${J('idle')} >= 10) AS afk_10s, ROUND(AVG(${J('fps')})) AS fps
+     FROM events WHERE ev = 'fm_tick' AND ts > ${since} GROUP BY m, t ORDER BY m, t`,
+  ],
+  [
+    'Перша хвилина: коли нові гравці виходять (перший вихід; без сміття, AFK 10+ с)',
+    `SELECT m, b AS interval, COUNT(*) AS exits, SUM(picked = 0) AS no_trash, SUM(idle >= 10) AS afk_10s FROM (
+       SELECT ${DEV} AS m, ${bucket(J('ft'))} AS b, ${J('picked')} AS picked, ${J('idle')} AS idle
+       FROM events WHERE ev = 'exit' AND ${J('ft')} IS NOT NULL AND ts > ${since})
+     GROUP BY m, b ORDER BY m, b`,
+  ],
+  [
+    'Збірки: перша хвилина (pick, m1 — грали ≥ 1 хв, q1 — вийшли < 1 хв; до 8.12 — нулі)',
+    `SELECT ver, SUM(ev = 'boot') AS boot, SUM(ev = 'ready') AS ready, SUM(ev = 'start' AND ${J('new')} = 1) AS new_players,
+       SUM(ev = 'fm_pick') AS pick, SUM(ev = 'fm_tick' AND ${J('t')} = 60) AS m1, SUM(ev = 'exit' AND ${J('ft')} < 60) AS q1,
+       SUM(${FUNNEL[2][1]}) AS first_deliver
+     FROM events WHERE ts > ${since} GROUP BY ver ORDER BY MAX(ts) DESC LIMIT 10`,
+  ],
   [
     'Сесії по днях',
     `SELECT date(ts / 1000, 'unixepoch') AS day, SUM(ev = 'start') AS sessions,

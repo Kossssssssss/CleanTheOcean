@@ -1,4 +1,4 @@
-import { ICON } from './coach';
+import { ICON, KEY_ALIAS, key, wasd } from './coach';
 import { iconize, noEmoji } from './emoji';
 import { L } from './i18n';
 import { toView, view } from './view';
@@ -7,6 +7,8 @@ import { toView, view } from './view';
 const SHOP_MAX_W = 720;
 const CARD_MIN_W = 96;
 const CARD_GAP = 8;
+/** Скільки місця збоку від магазину треба панелі клавіш (з відступом). */
+const KH_ROOM = 230;
 /** Проміжок між появою повідомлень, с. */
 const TOAST_GAP = 0.35;
 
@@ -36,6 +38,22 @@ export interface LogEntry {
   found: boolean;
   color: string;
   zone: string;
+}
+
+/** Нагорода на смужці чистоти зони. */
+export interface ZoneMark {
+  pct: number;
+  icon: string;
+  got: boolean;
+}
+
+/** Море в журналі: відкрите — чистота, закрите — умова. */
+export interface SeaEntry {
+  name: string;
+  here: boolean;
+  open: boolean;
+  /** Чистота у відсотках (відкрите) або умова відкриття (закрите). */
+  info: string;
 }
 
 export type SettingKey = 'music' | 'sfx' | 'sens';
@@ -74,9 +92,17 @@ export class Hud {
   private readonly toastQueue: { msg: string; sec: number; kind: string }[] = [];
   private toastGap = 0;
   private bump: Animation | null = null;
+  private cargoBump: Animation | null = null;
   private hudEl!: HTMLElement;
   private lastCoins = -1;
+  private lastUsed = -1;
+  /** Скільки секунд ще висить великий напис (0 — доки не сховають). */
+  private bannerLeft = 0;
   private shopOn = false;
+  /** Магазин відкритий і заступив би панель клавіш (вузьке вікно). */
+  private khAway = false;
+  private lookOn = false;
+  private lookT = 0;
   /** Ширина магазину: міряємо лише при зміні розміру екрана, а не щоразу (читання розкладки посеред кадру дороге). */
   private shopW = 0;
 
@@ -93,11 +119,15 @@ export class Hud {
             <button class="icon" data-act="settings" aria-label="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><kbd class="hk">P</kbd></button>
           </div>
         </div>
-        <div class="o2-head"><i class="gi gi-up-oxygen"></i><div class="o2h-bar"><div class="o2h-fill"></div></div></div>
-        <div class="zone"><span class="zone-name"></span><div class="bar"><div class="zone-fill"></div></div></div>
-        <div class="feed"><div class="coach"></div><div class="toasts"></div></div>
+        <canvas class="radar"></canvas>
+        <div class="o2-head"><i class="gi gi-up-oxygen"></i><div class="o2h-bar"><div class="o2h-fill"></div></div><i class="gi gi-up-cargo bag-full"></i></div>
+        <div class="grab-hint"></div>
+        <div class="zone" data-act="log"><span class="zone-name"></span><div class="bar zone-bar"><div class="zone-fill"></div></div><div class="zone-marks"></div></div>
+        <div class="banner"><div class="banner-title"></div><div class="banner-sub"></div></div>
+        <div class="feed"><div class="bag-alert"><i class="gi gi-up-cargo"></i><span class="bag-alert-text"></span></div><div class="coach"></div><div class="toasts"></div></div>
         <div class="action"><span class="action-label"></span><div class="bar"><div class="action-fill"></div></div></div>
         <button class="tow" data-act="tow"><span><i class="gi gi-dolphin"></i></span><small class="tow-label"></small></button>
+        <div class="keyhelp"></div>
         <div class="shop">
           <div class="tabs">
             <button data-act="tab:gear"><i class="gi gi-up-oxygen"></i>${L.tabs.gear}</button>
@@ -118,8 +148,8 @@ export class Hud {
     const hud = root.querySelector<HTMLElement>('.hud')!;
     this.hudEl = hud;
     for (const k of [
-      'o2', 'o2-fill', 'o2-head', 'o2h-fill', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone-name', 'zone-fill', 'coach', 'toasts', 'action', 'action-label',
-      'action-fill', 'tow', 'tow-label', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'set-modal', 'set-panel', 'dialog-modal', 'dialog-panel',
+      'o2', 'o2-fill', 'o2-head', 'o2h-fill', 'grab-hint', 'coins', 'coins-v', 'cargo', 'cargo-v', 'lift', 'lift-v', 'lamp', 'lamp-v', 'depth', 'depth-v', 'mute', 'zone', 'zone-name', 'zone-fill', 'zone-marks', 'banner', 'banner-title', 'banner-sub', 'bag-alert', 'bag-alert-text', 'coach', 'toasts', 'action', 'action-label',
+      'action-fill', 'tow', 'tow-label', 'keyhelp', 'shop', 'tabs', 'cards', 'log-modal', 'log-panel', 'set-modal', 'set-panel', 'dialog-modal', 'dialog-panel',
       'flash', 'fade',
     ]) {
       this.el[k] = hud.querySelector<HTMLElement>(`.${k}`)!;
@@ -145,8 +175,13 @@ export class Hud {
     });
     // Кнопки не повинні запускати джойстик
     hud.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, .panel, .shop')) e.stopPropagation();
+      if ((e.target as HTMLElement).closest('button, .panel, .shop, .zone')) e.stopPropagation();
     });
+  }
+
+  /** Радар справа вгорі під кнопками (src/radar.ts). */
+  get radarEl(): HTMLCanvasElement {
+    return this.hudEl.querySelector('.radar')!;
   }
 
   /** Місце для підказок туторіалу (src/coach.ts) — над повідомленнями. */
@@ -167,20 +202,92 @@ export class Hud {
     return true;
   }
 
-  setOxygen(frac: number): void {
+  /** `alarm` — кисню лишилось лише на дорогу до човна: смужка червона й блимає. */
+  setOxygen(frac: number, alarm: boolean): void {
     this.el['o2-fill'].style.transform = `scaleX(${Math.max(0, frac).toFixed(3)})`;
-    this.el.o2.classList.toggle('low', frac < 0.25);
+    this.el.o2.classList.toggle('low', alarm);
   }
 
-  /** Кисень над головою водолаза — там, куди гравець і так дивиться. `at` — точка на екрані (координати гри); null — сховати. */
-  setOxygenHead(frac: number, at: { x: number; y: number } | null): void {
+  /**
+   * Кисень над головою водолаза — там, куди гравець і так дивиться. `at` — точка на екрані (координати гри); null — сховати.
+   * `full` — мішок повний: поруч блимає іконка мішка.
+   */
+  setOxygenHead(frac: number, at: { x: number; y: number } | null, alarm = false, full = false): void {
     const el = this.el['o2-head'];
     el.classList.toggle('on', at !== null);
     if (!at) return;
     el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
     this.el['o2h-fill'].style.transform = `scaleX(${Math.max(0, frac).toFixed(3)})`;
-    el.classList.toggle('mid', frac >= 0.25 && frac < 0.5);
-    el.classList.toggle('low', frac < 0.25);
+    el.classList.toggle('mid', !alarm && frac < 0.5);
+    el.classList.toggle('low', alarm);
+    el.classList.toggle('full', full);
+  }
+
+  /** Великий напис посередині: `sec` > 0 — сам зникне, 0 — висить, доки не сховають (title = null). */
+  banner(title: string | null, sub = '', kind: '' | 'warn' | 'party' = '', sec = 0): void {
+    const el = this.el.banner;
+    this.bannerLeft = sec;
+    if (title === null) {
+      el.classList.remove('on');
+      return;
+    }
+    this.html(this.el['banner-title'], iconize(esc(title)));
+    this.html(this.el['banner-sub'], iconize(esc(sub)));
+    this.el['banner-sub'].hidden = !sub;
+    el.className = `banner ${kind} on`;
+  }
+
+  /** Мішок повний: великий жовтий напис угорі, пульсує й висить, доки мішок не звільниться (null — сховати). */
+  setBagFull(text: string | null): void {
+    const el = this.el['bag-alert'];
+    el.classList.toggle('on', text !== null);
+    if (text !== null) this.html(this.el['bag-alert-text'], esc(text));
+  }
+
+  get bagFullOn(): boolean {
+    return this.el['bag-alert'].classList.contains('on');
+  }
+
+  /** Напис зараз на екрані (туторіал тим часом ховається). */
+  get bannerOn(): boolean {
+    return this.el.banner.classList.contains('on');
+  }
+
+  /** Конфеті з-під напису: святкування без паузи. */
+  confetti(): void {
+    const r = this.el.banner.getBoundingClientRect();
+    const { x, y } = toView(r.x + r.width / 2, r.y + r.height / 2);
+    const colors = ['#ffd166', '#7ff0ff', '#8ff5a8', '#ff8fab', '#c3a6ff', '#ffffff'];
+    for (let i = 0; i < 70; i++) {
+      const el = document.createElement('i');
+      el.className = 'confetti';
+      el.style.background = colors[i % colors.length];
+      this.hudEl.appendChild(el);
+      const a = Math.random() * Math.PI * 2;
+      const v = 120 + Math.random() * 260;
+      const dx = Math.cos(a) * v;
+      const dy = Math.sin(a) * v * 0.6 - 120;
+      const spin = (Math.random() - 0.5) * 1440;
+      const at = (px: number, py: number, rot: number) => `translate(${px.toFixed(0)}px, ${py.toFixed(0)}px) rotate(${rot.toFixed(0)}deg)`;
+      el.animate(
+        [
+          { transform: at(x, y, 0), opacity: 1 },
+          { transform: at(x + dx, y + dy, spin * 0.5), opacity: 1, offset: 0.35 },
+          { transform: at(x + dx * 1.25, y + dy + 260 + Math.random() * 120, spin), opacity: 0 },
+        ],
+        { duration: 1800 + Math.random() * 900, easing: 'cubic-bezier(0.15, 0.7, 0.4, 1)' },
+      ).onfinish = () => el.remove();
+    }
+  }
+
+  /** Підказка над сміттям, як його підібрати (html — з клавішею); null — сховати. x, y — координати гри. */
+  setGrabHint(html: string | null, at: { x: number; y: number } | null = null): void {
+    const el = this.el['grab-hint'];
+    const on = html !== null && at !== null;
+    el.classList.toggle('on', on);
+    if (!on) return;
+    this.html(el, html);
+    el.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
   }
 
   setStats(coins: number, used: number, cap: number, depth: string): void {
@@ -194,6 +301,15 @@ export class Hud {
       );
     }
     this.lastCoins = coins;
+    // Мішок наповнюється — лічильник підстрибує; повний — жовтий і блимає (style.css)
+    if (used > this.lastUsed && this.lastUsed >= 0) {
+      this.cargoBump?.cancel();
+      this.cargoBump = this.el.cargo.animate([{ transform: 'none' }, { transform: 'scale(1.3)', offset: 0.4 }, { transform: 'none' }], {
+        duration: 260,
+        easing: 'ease-out',
+      });
+    }
+    this.lastUsed = used;
     this.text(this.el['coins-v'], String(coins));
     this.text(this.el['cargo-v'], `${used}/${cap}`);
     this.el.cargo.classList.toggle('full', used >= cap);
@@ -218,9 +334,14 @@ export class Hud {
     el.classList.toggle('low', charge < 0.25);
   }
 
-  setZone(label: string, clean: number): void {
+  /** Назва й чистота зони; `marks` — нагороди на смужці (pct 0…1, іконка gi-…, уже отримано). */
+  setZone(label: string, clean: number, marks: ZoneMark[] = []): void {
     this.text(this.el['zone-name'], label);
     this.el['zone-fill'].style.transform = `scaleX(${clean.toFixed(3)})`;
+    this.html(
+      this.el['zone-marks'],
+      marks.map((m) => `<i class="gi gi-${m.icon}${m.got ? ' got' : ''}" style="left:${(m.pct * 100).toFixed(0)}%"></i>`).join(''),
+    );
   }
 
   setMuted(m: boolean): void {
@@ -310,11 +431,50 @@ export class Hud {
     this.text(this.el['tow-label'], state > 0 ? `${Math.ceil(state)}` : state === 0 ? hint : '');
   }
 
+  /**
+   * ПК: клавіші керування справа внизу з підписами, що вони роблять. Натиснута клавіша й її рядок світяться (pressKey).
+   * Ховається на телефоні, у малому вікні й коли магазин біля кошика заступив би її. `dolphin` — рядок «Пробіл — буксир».
+   */
+  setKeyHelp(on: boolean, dolphin: boolean): void {
+    const vis = on && !this.khAway && view.w > 480 && view.h > 480;
+    this.el.keyhelp.classList.toggle('on', vis);
+    this.hudEl.classList.toggle('kh', vis);
+    if (!vis) return;
+    const H = L.help;
+    const row = (keys: string, label: string) => `<div class="kh-row"><span class="kh-k">${keys}</span><span>${esc(label)}</span></div>`;
+    this.html(
+      this.el.keyhelp,
+      row(wasd(), H.swim) +
+        row(`<kbd data-k="Mouse">${ICON.mouseLook}</kbd>`, H.look) +
+        row(key('KeyE'), H.grab) +
+        row(key('KeyQ') + key('KeyR'), H.turn) +
+        (dolphin ? row(`<kbd data-k="Space" class="wide">${esc(L.towReady)}</kbd>`, H.tow) : ''),
+    );
+  }
+
+  /** Клавішу натиснули / відпустили (null — відпустити всі): світиться вона й її рядок. */
+  pressKey(code: string | null, down: boolean): void {
+    const k = code === null ? null : (KEY_ALIAS[code] ?? code);
+    for (const b of this.el.keyhelp.querySelectorAll<HTMLElement>(k === null ? 'kbd' : `kbd[data-k="${k}"]`)) {
+      b.classList.toggle('down', down);
+      const r = b.closest('.kh-row')!;
+      r.classList.toggle('on', r.querySelector('kbd.down') !== null);
+    }
+  }
+
+  /** Мишку рухають (огляд): її значок світиться, доки рух не стихне. */
+  lookPulse(): void {
+    if (!this.lookOn) this.pressKey('Mouse', (this.lookOn = true));
+    clearTimeout(this.lookT);
+    this.lookT = window.setTimeout(() => this.pressKey('Mouse', (this.lookOn = false)), 180);
+  }
 
   showShop(on: boolean): void {
     if (on && !this.shopOn) this.refreshShop();
     this.shopOn = on;
     this.el.shop.classList.toggle('on', on);
+    // Панель клавіш — праворуч від магазину; не влазить — ховаємо, поки магазин відкритий
+    this.khAway = on && (view.w - (this.shopW || view.w * 0.96)) / 2 < KH_ROOM;
   }
 
   /** `remeasure` — змінився розмір екрана: заново поміряти ширину магазину. */
@@ -347,13 +507,27 @@ export class Hud {
     );
   }
 
-  showLog(open: boolean, entries: LogEntry[] = [], zones: { name: string; clean: number }[] = [], found = '', resetLabel = ''): void {
+  showLog(
+    open: boolean,
+    entries: LogEntry[] = [],
+    zones: { name: string; clean: number }[] = [],
+    found = '',
+    resetLabel = '',
+    seas: SeaEntry[] = [],
+  ): void {
     this.el['log-modal'].classList.toggle('on', open);
     if (!open) return;
     const z = zones
       .map(
         (zz) =>
           `<div class="lz"><span>${esc(zz.name)}</span><div class="bar"><div style="transform:scaleX(${zz.clean.toFixed(3)})"></div></div><b>${Math.round(zz.clean * 100)}%</b></div>`,
+      )
+      .join('');
+    // Усі моря: відкриті — з чистотою, закриті — із замочком і умовою
+    const s = seas
+      .map(
+        (e) =>
+          `<div class="ls${e.here ? ' here' : ''}${e.open ? '' : ' locked'}"><i class="gi gi-${e.open ? 'map' : 'lock'}"></i><b>${esc(e.name)}</b><small>${esc(e.info)}</small></div>`,
       )
       .join('');
     const g = entries
@@ -366,6 +540,7 @@ export class Hud {
       this.el['log-panel'],
       `<div class="head"><h2>${esc(L.logTitle)}</h2><button class="icon" data-act="close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
        <div class="log-zones">${z}</div>
+       ${s ? `<div class="log-seas">${s}</div>` : ''}
        <div class="log-grid">${g}</div>
        <div class="foot"><span>${esc(found)}</span><button class="danger" data-act="reset">${esc(resetLabel)}</button></div>`,
     );
@@ -455,6 +630,7 @@ export class Hud {
   }
 
   update(dt: number): void {
+    if (this.bannerLeft > 0 && (this.bannerLeft -= dt) <= 0) this.banner(null);
     if (this.toastGap > 0 && (this.toastGap -= dt) <= 0) this.nextToast();
     for (let i = this.toasts.length - 1; i >= 0; i--) {
       const t = this.toasts[i];

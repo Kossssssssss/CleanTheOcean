@@ -3,7 +3,7 @@ import { WORLD, ANCHORS, REGION, REGIONS, TRASH_STATS, clamp, type RegionId } fr
 import { glows, model } from './assets';
 import { WATER, createBackdrop, createSurface, modelMaterial, patchMaterial, waterLowQuality } from './water';
 import { inWreck, pilings, wreckLocal } from './wreck';
-import { CulledMesh } from './cull';
+import { CulledMesh, warmups } from './cull';
 import { addRock, footprint } from './rocks';
 
 // ---------- випадковість і шум ----------
@@ -292,6 +292,8 @@ export interface World {
   update(dt: number, camera: THREE.Camera, cleanliness: number, depth: number, dark: number): void;
   /** Переставити човен на якір із координатою z. Повертає точку над горловиною станції. */
   setBase(z: number): THREE.Vector3;
+  /** Підводна частина корпусу човна (світові координати) — камера туди не заходить. */
+  readonly hull: THREE.Box3;
   /** Горловина пилососа: сюди засмоктує сміття. */
   readonly intake: THREE.Vector3;
   /** Клапани балонів: звідси йдуть бульбашки під час заправки. */
@@ -460,18 +462,40 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   const boatMat = modelMaterial({});
   const boat = new THREE.Mesh(model('boat'), boatMat);
   const boatBox = new THREE.Box3();
+  // Підводна частина корпусу (без крана над водою): камера сюди не заходить (див. placeCamera у main.ts)
+  const hullLocal = new THREE.Box3();
+  const bp = boat.geometry.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    if (bp.getY(i) < -0.05) hullLocal.expandByPoint(new THREE.Vector3(bp.getX(i), bp.getY(i), bp.getZ(i)));
+  }
+  const hull = new THREE.Box3();
   const boatRay = new THREE.Ray();
   const boatHit = new THREE.Vector3();
+  const nearHull = new THREE.Box3();
+  const caster = new THREE.Raycaster();
+  const casterHits: THREE.Intersection[] = [];
   const stationMat = modelMaterial();
   const station = new THREE.Mesh(model('station'), stationMat);
-  // Човен і станція стають напівпрозорими, коли закривають водолаза від камери
-  const occluders = [
-    { mesh: boat, mat: boatMat, fade: 1, pad: 0.4 },
-    { mesh: station, mat: stationMat, fade: 1, pad: 0.2 },
-  ];
+  // Човен і станція стають напівпрозорими, коли закривають водолаза від камери.
+  // Прозорий варіант — окремий матеріал: перемикати transparent на льоту не можна (шейдер лишається «непрозорим»,
+  // і корпус малюється без глибини — проступають внутрішні грані). Шейдери прогріваються заздалегідь (warmups).
+  // Прозорий спершу пише лише глибину (depth): видно тільки зовнішню поверхню
+  const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const ghostOf = (o: Parameters<typeof modelMaterial>[0]) => modelMaterial(o, { transparent: true, depthWrite: false });
+  const occluder = (mesh: THREE.Mesh, mat: THREE.Material, ghost: THREE.Material & { opacity: number }, pad: number) => {
+    const depth = new THREE.Mesh(mesh.geometry, depthOnly);
+    depth.renderOrder = -1;
+    depth.visible = false;
+    mesh.add(depth);
+    warmups.push(new THREE.Mesh(mesh.geometry, ghost));
+    return { mesh, mat, ghost, depth, fade: 1, pad };
+  };
+  const occluders = [occluder(boat, boatMat, ghostOf({}), 0.4), occluder(station, stationMat, ghostOf(undefined), 0.2)];
   // Шланг світлий і тонкий, а коли закриває водолаза — напівпрозорий (див. fadeBoat)
   const hoseMat = patchMaterial(new THREE.MeshLambertMaterial({ color: 0x8a9aa0 }), { caustics: true });
+  const hoseGhost = patchMaterial(new THREE.MeshLambertMaterial({ color: 0x8a9aa0, transparent: true, depthWrite: false }), { caustics: true });
   const hose = new THREE.Mesh(new THREE.BufferGeometry(), hoseMat);
+  warmups.push(new THREE.Mesh(new THREE.BoxGeometry(), hoseGhost));
   const hosePts: THREE.Vector3[] = [];
   let hoseFade = 1;
   const baseRing = new GroundRing(96, 0xffe066, 0.22);
@@ -495,6 +519,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
   function setBase(z: number): THREE.Vector3 {
     const floorY = heightAt(0, z);
     boat.position.set(-CRANE_TIP.x, 0.05, z - CRANE_TIP.z);
+    hull.copy(hullLocal).translate(boat.position);
     station.position.set(0, floorY - 0.05, z);
     baseRing.place(0, z, WORLD.baseRadius - 0.2, WORLD.baseRadius);
     intake.copy(STATION_INTAKE).add(station.position);
@@ -585,6 +610,7 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
 
   return {
     setBase,
+    hull,
     intake,
     vent,
     beacon: lamp,
@@ -596,21 +622,28 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
         if (!o.mesh.geometry.boundingBox) o.mesh.geometry.computeBoundingBox();
         o.mesh.updateMatrixWorld();
         boatBox.copy(o.mesh.geometry.boundingBox!).applyMatrix4(o.mesh.matrixWorld).expandByScalar(o.pad);
+        // Камера впритул до моделі. Для човна — лише до підводного корпусу: у коробці всього човна й кран над станцією
+        let hide = o.mesh === boat ? nearHull.copy(hull).expandByScalar(o.pad).containsPoint(eye) : boatBox.containsPoint(eye);
         // Промінь від камери до голови й до ніг водолаза: закрито хоч щось — модель прозора
-        let hide = boatBox.containsPoint(eye);
         for (const dy of [0.5, -0.4]) {
           if (hide) break;
           boatHit.copy(focus).setY(focus.y + dy);
           const d = eye.distanceTo(boatHit);
           boatRay.set(eye, boatHit.sub(eye).divideScalar(d));
           const hit = boatRay.intersectBox(boatBox, boatHit);
-          hide = hit !== null && eye.distanceTo(hit) < d;
+          if (hit === null || eye.distanceTo(hit) >= d) continue;
+          // Коробка — лише грубий фільтр (промінь під краном теж у неї влучає): закриває, якщо влучив у трикутники моделі
+          caster.ray.copy(boatRay);
+          caster.far = d;
+          casterHits.length = 0;
+          o.mesh.raycast(caster, casterHits);
+          hide = casterHits.length > 0;
         }
         o.fade += ((hide ? 0.25 : 1) - o.fade) * (1 - Math.exp(-dt * 8));
         const see = o.fade < 0.99;
-        o.mat.opacity = see ? o.fade : 1;
-        o.mat.transparent = see;
-        o.mat.depthWrite = !see;
+        o.mesh.material = see ? o.ghost : o.mat;
+        o.ghost.opacity = o.fade;
+        o.depth.visible = see;
       }
 
       // Шланг: якщо хоч одна його точка близько до відрізка камера→водолаз — робимо прозорим
@@ -625,9 +658,8 @@ export function createWorld(scene: THREE.Scene, rand: () => number): World {
       }
       hoseFade += ((hideHose ? 0.2 : 1) - hoseFade) * (1 - Math.exp(-dt * 8));
       const seeHose = hoseFade < 0.99;
-      hoseMat.opacity = seeHose ? hoseFade : 1;
-      hoseMat.transparent = seeHose;
-      hoseMat.depthWrite = !seeHose;
+      hose.material = seeHose ? hoseGhost : hoseMat;
+      hoseGhost.opacity = hoseFade;
     },
     update(dt, camera, c, depth, dark) {
       t += dt;
@@ -777,7 +809,7 @@ function corrugatedTube(curve: THREE.Curve<THREE.Vector3>): THREE.BufferGeometry
   return g;
 }
 
-function glowTexture(): THREE.CanvasTexture {
+export function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;

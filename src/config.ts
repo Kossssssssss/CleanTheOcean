@@ -99,7 +99,7 @@ export function statsFor(l: Levels) {
     oxygen: 30 + 8 * l.oxygen, // секунд на мілині
     cargo: 5 + 3 * l.cargo, // місць у мішку: спершу 5, після першого покращення 8
     speed: 5 * (1 + 0.12 * l.speed), // м/с
-    magnet: l.magnet ? 1.2 + 0.5 * l.magnet : 0, // радіус автосітки, м (0 — збираємо лише рукою)
+    magnet: 1.2 + 0.5 * l.magnet, // радіус автосітки, м: маленька з першого пірнання, покращення її розширюють
     lamp: 40 + 15 * l.lamp, // секунд заряду ліхтаря
     lampRange: 10 + 2.5 * l.lamp, // м, куди світить ліхтар
   };
@@ -243,7 +243,9 @@ export interface NetDef {
 
 // Нагороди множаться на REGION.valueMul: у далеких морях усе дорожче
 export const netBonus = () => Math.round(30 * REGION.valueMul);
-export const milestoneBonus = (band: number, quarter: number) => Math.round((band + 1) * 8 * quarter * REGION.valueMul);
+/** Нагорода за чверть чистоти поясу. Перша (25% мілини, її називає кінець туторіалу) — 30 💰: вистачає на покращення. */
+// Надбавка +21 не множиться на море: у далеких морях віхи ростуть лише трохи, економіка не розганяється
+export const milestoneBonus = (band: number, quarter: number) => Math.round((band + 1) * 9 * quarter * REGION.valueMul) + 21;
 export const speciesBonus = (band: number) => Math.round((10 + 15 * band) * REGION.valueMul);
 
 // ---------- види, що повертаються ----------

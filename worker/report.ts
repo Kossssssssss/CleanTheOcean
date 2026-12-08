@@ -1,4 +1,4 @@
-// Сторінка звітів /report?days=7&v=<збірка>: запити до D1, графіки (CSS, без JS) і таблиці.
+// Сторінка звітів /report?days=7 | ?day=2026-12-07, &v=<збірка>, &p=<платформа>: запити до D1, графіки (CSS, без JS) і таблиці.
 // Вхід — HTTP Basic, пароль із секрету REPORT_PASSWORD (ім'я будь-яке). Без секрету сторінки немає (404).
 
 type Row = Record<string, string | number | null>;
@@ -40,8 +40,42 @@ const FUNNEL: Array<[string, string]> = [
   ['Кит врятований', `ev = 'rescue' AND ${J('animal')} = 'whale'`],
 ];
 
+/** Колонки таблиці «По днях»: ключові кроки воронки + гра пройдена повністю. */
+const DAY_STEPS: Array<[string, string]> = [
+  ['Пірнули', FUNNEL[3][1]],
+  ['Здали', FUNNEL[4][1]],
+  ['Купили', FUNNEL[5][1]],
+  ['Бухта 25%', FUNNEL[6][1]],
+  ['Риф', FUNNEL[7][1]],
+  ['Пройшли гру', `ev = 'win' AND region = 'trench'`],
+];
+
 /** Кроки туторіалу в порядку гри (src/tutorial.ts). */
 const TUT = ['move', 'look', 'grab', 'o2', 'deliver', 'more', 'buy', 'again', 'autonet', 'cleaners', 'dolphin'];
+
+/** Пристрій події: m (з 8.12 — у кожній події; 1 — сенсорний, 0 — ПК), а раніше — touch зі start / ready. */
+const DEV = `COALESCE(${J('m')}, ${J('touch')})`;
+const DEVS: Array<[number, string]> = [
+  [0, 'ПК'],
+  [1, 'телефон'],
+];
+
+/** Події першої сесії нового гравця (src/firstmin.ts), у порядку гри. */
+const FM: Array<[string, string]> = [
+  ['fm_move', 'Почав плисти'],
+  ['fm_look', 'Покрутив камеру'],
+  ['fm_click', 'Клацнув по смітті'],
+  ['fm_hint', 'Побачив «Клацни або E»'],
+  ['fm_goto_cancel', 'Скасував автопідпливання'],
+  ['fm_pick', 'Підібрав перше сміття'],
+  ['fm_full', 'Мішок уперше повний'],
+  ['fm_o2', '«Повертайся, кисню обмаль»'],
+  ['fm_deliver', 'Перша здача'],
+];
+/** Межі інтервалів шкали першої хвилини, с — моменти зрізів fm_tick. */
+const FM_EDGES = [15, 30, 45, 60, 90, 120];
+/** Номер інтервалу для секунди x (останній — 120+). */
+const fmBucket = (x: string) => `CASE ${FM_EDGES.map((e, i) => `WHEN ${x} < ${e} THEN ${i}`).join(' ')} ELSE ${FM_EDGES.length} END`;
 
 // ---------- вхід ----------
 
@@ -71,14 +105,17 @@ const int = (v: number): string => Math.round(v).toLocaleString('uk-UA');
 const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 100)}%` : '—');
 const mins = (sec: number): string => (sec < 60 ? `${Math.round(sec)} с` : `${(sec / 60).toFixed(1)} хв`);
 
-function table(head: string[], rows: Array<Array<string | number>>, note = ''): string {
+/** Комірка таблиці: текст (екранується) або готова розмітка { html }. */
+type Cell = string | number | { html: string };
+
+function table(head: string[], rows: Cell[][], note = ''): string {
   if (!rows.length) return '<p class="empty">Даних ще немає</p>';
   return (
     (note ? `<p class="note">${note}</p>` : '') +
     '<div class="wrap"><table><thead><tr>' +
     head.map((h) => `<th>${esc(h)}</th>`).join('') +
     '</tr></thead><tbody>' +
-    rows.map((r) => '<tr>' + r.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') +
+    rows.map((r) => '<tr>' + r.map((c) => `<td>${typeof c === 'object' ? c.html : esc(c)}</td>`).join('') + '</tr>').join('') +
     '</tbody></table></div>'
   );
 }
@@ -113,7 +150,7 @@ function hbars(bars: Bar[], max = Math.max(1, ...bars.map((b) => b.value))): str
 }
 
 /** Вертикальні стовпчики по днях, два ряди стопкою (нові знизу). Легенда й підказки. */
-function dayColumns(rows: Row[]): string {
+function dayColumns(rows: Row[], href: (day: string) => string): string {
   if (!rows.length) return '<p class="empty">Даних ще немає</p>';
   const max = Math.max(1, ...rows.map((r) => n(r.sessions)));
   const cols = rows
@@ -121,11 +158,11 @@ function dayColumns(rows: Row[]): string {
       const fresh = n(r.fresh);
       const other = Math.max(0, n(r.sessions) - fresh);
       const d = String(r.d);
-      return `<div class="col" title="${esc(`${d}: ${int(n(r.sessions))} сесій, з них нових гравців ${int(fresh)}`)}">
+      return `<a class="col" href="${esc(href(d))}" title="${esc(`${d}: ${int(n(r.sessions))} сесій, з них нових гравців ${int(fresh)} · відкрити цей день`)}">
 <span class="col-v">${int(n(r.sessions))}</span>
 <span class="col-s" style="height:${((other / max) * 100).toFixed(2)}%"></span>
 <span class="col-n" style="height:${((fresh / max) * 100).toFixed(2)}%"></span>
-<span class="col-d">${esc(d.slice(5))}</span></div>`;
+<span class="col-d">${esc(d.slice(5))}</span></a>`;
     })
     .join('');
   return `<div class="legend"><span><i class="sw sw-n"></i>Сесії нових гравців</span><span><i class="sw sw-s"></i>Інші сесії</span></div>
@@ -171,7 +208,7 @@ section{background:var(--surface);border:1px solid var(--line);border-radius:12p
 .sw-n,.col-n{background:var(--s1)}.sw-s,.col-s{background:var(--s1-soft)}
 .cols{display:flex;align-items:stretch;gap:2px;height:200px;overflow-x:auto;padding-top:18px;border-bottom:1px solid var(--line)}
 .col{position:relative;flex:1 0 18px;max-width:48px;display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:18px}
-.col:hover .col-n,.col:hover .col-s{filter:brightness(1.12)}
+.col:hover .col-n,.col:hover .col-s{filter:brightness(1.12)}a.col{text-decoration:none}
 .col-s{display:block;border-radius:4px 4px 0 0;margin-bottom:2px}.col-n{display:block}
 .col-s[style*="height:0.00%"]{margin:0}.col-s[style*="height:0.00%"]+.col-n{border-radius:4px 4px 0 0}
 .col-v{position:absolute;top:-16px;left:0;right:0;text-align:center;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -194,20 +231,52 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
   const days = Math.min(90, Math.max(1, Math.floor(Number(url.searchParams.get('days')) || 7)));
   const vRaw = url.searchParams.get('v') ?? '';
   const ver = /^[\w.-]{1,40}$/.test(vRaw) ? vRaw : '';
-  const since = Date.now() - days * 86_400_000;
+  // Один календарний день (UTC) замість періоду: ?day=2026-12-07
+  const dRaw = url.searchParams.get('day') ?? '';
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dRaw) && !Number.isNaN(Date.parse(dRaw)) ? dRaw : '';
+  const pRaw = url.searchParams.get('p') ?? '';
+  const plat = /^[a-z]{1,20}$/.test(pRaw) ? pRaw : '';
+  // Пристрій: ?d=pc | phone. m пише worker з 8.12.2026; раніше пристрій знали лише старт і ready (touch)
+  const dev = ({ pc: 'pc', phone: 'phone' } as Record<string, string>)[url.searchParams.get('d') ?? ''] ?? '';
+  const from = day ? Date.parse(day) : Date.now() - days * 86_400_000;
+  const to = day ? from + 86_400_000 : Date.now() + 60_000;
 
-  /** Фільтр періоду й збірки; `p` — префікс таблиці в JOIN. Параметри: ?1 — з якого часу, ?2 — збірка. */
-  const W = (p = '') => `${p}ts > ?1` + (ver ? ` AND ${p}ver = ?2` : '');
-  const args = ver ? [since, ver] : [since];
+  /** Фільтр періоду, збірки, платформи й пристрою. ?1–?2 — час [від, до), ?3 — збірка, ?4 — платформа, ?5 — пристрій (1 телефон, 0 ПК; '' — усі). */
+  const W = () =>
+    `ts >= ?1 AND ts < ?2 AND (?3 = '' OR ver = ?3) AND (?4 = '' OR plat = ?4)` +
+    ` AND (?5 = '' OR ${DEV} = ?5)`;
+  const args = [from, to, ver, plat, dev ? (dev === 'phone' ? 1 : 0) : ''];
+  /** Посилання на цей звіт зі зміненими параметрами. */
+  const href = (o: { days?: number; day?: string; v?: string; p?: string; d?: string }) => {
+    const s = new URLSearchParams();
+    const d = o.day ?? day;
+    if (d) s.set('day', d);
+    else s.set('days', String(o.days ?? days));
+    if (o.v ?? ver) s.set('v', o.v ?? ver);
+    if (o.p ?? plat) s.set('p', o.p ?? plat);
+    if (o.d ?? dev) s.set('d', o.d ?? dev);
+    return '?' + s.toString();
+  };
   const q = (sql: string, a: unknown[] = args) =>
     env.DB.prepare(sql.replace(/\s+/g, ' '))
       .bind(...a)
       .all()
       .then((r) => r.results);
+  /**
+   * Медіани: vals — пари [ключ, значення] (SQL-вирази над ev, ver, gt, data); для кожного ключа окремо на кожному
+   * пристрої (m: 0 ПК, 1 сенсорний) і всі разом (m = -1).
+   */
+  const medians = (where: string, vals: Array<[string, string]>) =>
+    q(`WITH s AS (SELECT ${DEV} AS m, ev, ver, gt, data FROM events WHERE ${W()} AND ${where}),
+       a AS (${vals.map(([k, v]) => `SELECT ${k} AS k, m, ${v} AS v FROM s`).join(' UNION ALL ')}),
+       b AS (SELECT k, m, v FROM a WHERE v IS NOT NULL UNION ALL SELECT k, -1, v FROM a WHERE v IS NOT NULL),
+       r AS (SELECT k, m, v, ROW_NUMBER() OVER (PARTITION BY k, m ORDER BY v) AS i, COUNT(*) OVER (PARTITION BY k, m) AS c FROM b)
+       SELECT k, m, v FROM r WHERE i = c / 2 + 1`);
 
   let body: string;
   try {
-    const [sum, dur, med, gt, daily, fun, tut, exits, seas, buys, ads, load, probs, countries, all, versions] = await Promise.all([
+    const [sum, dur, med, gt, daily, play, fun, tut, exits, seas, buys, ads, load, probs, countries, all, versions,
+      loadMed, gtMed, freshDev, bootDev, fmCnt, fmMed, fmPickB, ticks, tickTut, exitFm, vers, verMed] = await Promise.all([
       q(`SELECT SUM(ev = 'start') AS sessions, SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh
            FROM events WHERE ${W()}`),
       // Тривалість сесії — з exit (секунди від відкриття сторінки до моменту, коли вкладку сховали чи закрили)
@@ -217,8 +286,14 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
          SELECT d FROM s ORDER BY d LIMIT 1 OFFSET (SELECT COUNT(*) / 2 FROM s)`),
       q(`SELECT AVG(gt) AS avg, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'exit' AND gt IS NOT NULL`),
       q(`SELECT date(ts / 1000, 'unixepoch') AS d, SUM(ev = 'start') AS sessions,
-           SUM(ev = 'start' AND json_extract(data, '$.new') = 1) AS fresh, SUM(ev = 'deliver') AS delivers,
-           SUM(ev = 'buy') AS buys FROM events WHERE ${W()} GROUP BY d ORDER BY d`),
+           SUM(ev = 'start' AND ${J('new')} = 1) AS fresh, SUM(ev = 'start' AND ${J('new')} = 1 AND ${J('touch')} = 1) AS fresh_touch,
+           ${DAY_STEPS.map(([, c], i) => `SUM(${c}) AS k${i}`).join(', ')}
+         FROM events WHERE ${W()} GROUP BY d ORDER BY d`),
+      // Час гри нового гравця — оцінка: id гравця немає, тож беремо найбільший S.time (gt) у кожній парі «день + країна»
+      // і ділимо суму на кількість нових гравців. Точно, коли в країні за день один новий гравець; інакше — нижня межа.
+      q(`SELECT d, SUM(m) AS gt, SUM(np) AS np FROM (
+           SELECT date(ts / 1000, 'unixepoch') AS d, country, MAX(gt) AS m, SUM(ev = 'start' AND ${J('new')} = 1) AS np
+           FROM events WHERE ${W()} GROUP BY d, country) WHERE np > 0 GROUP BY d`),
       q(`SELECT ${FUNNEL.map(([, c], i) => `SUM(${c}) AS s${i}`).join(', ')} FROM events WHERE ${W()}`),
       q(`SELECT json_extract(data, '$.step') AS step, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'tut' GROUP BY step`),
       q(`SELECT json_extract(data, '$.last') AS last, region, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'exit'
@@ -239,7 +314,43 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
       q(`SELECT ev, COUNT(*) AS n FROM events WHERE ${W()} GROUP BY ev ORDER BY n DESC`),
       q(`SELECT ver, COUNT(*) AS n, MAX(ts) AS last FROM events WHERE ts > ?1 AND ev = 'start'
            GROUP BY ver ORDER BY last DESC LIMIT 8`, [Date.now() - 90 * 86_400_000]),
+      // --- медіани: середнє роздувають кілька довгих гравців і вкладки, що вантажились у фоні ---
+      medians(`ev = 'ready'`, ['ms', 'js', 'sdk', 'lang', 'model'].map((k) => [`'${k}'`, J(k)])),
+      medians(`ev = 'exit'`, [[`'gt'`, 'gt']]),
+      // --- перша хвилина (src/firstmin.ts; з 8.12) ---
+      // Нові гравці лише тих збірок, що вже пишуть fm_* — інакше старі збірки занижують частки
+      q(`SELECT ${DEV} AS m, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'start' AND ${J('new')} = 1
+           AND ver IN (SELECT DISTINCT ver FROM events WHERE ${W()} AND ev GLOB 'fm_*') GROUP BY m`),
+      q(`SELECT ev, ${DEV} AS m, COUNT(*) AS n FROM events WHERE ${W()} AND ev IN ('boot', 'ready') GROUP BY ev, m`),
+      q(`SELECT ev, ${DEV} AS m, ${J('how')} AS how, COUNT(*) AS n FROM events
+           WHERE ${W()} AND ev GLOB 'fm_*' AND ev != 'fm_tick' GROUP BY ev, m, how`),
+      medians(`ev GLOB 'fm_*' AND ev != 'fm_tick'`, [['ev', J('t')]]),
+      q(`SELECT ${DEV} AS m, ${fmBucket(J('t'))} AS b, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'fm_pick' GROUP BY m, b`),
+      q(`SELECT ${DEV} AS m, ${J('t')} AS t, COUNT(*) AS n, AVG(${J('picked')}) AS picked, SUM(${J('picked')} = 0) AS none,
+           SUM(${J('idle')} >= 10) AS afk, AVG(${J('fps')}) AS fps, SUM(${J('fps')} < 30) AS slow
+         FROM events WHERE ${W()} AND ev = 'fm_tick' GROUP BY m, t`),
+      q(`SELECT ${DEV} AS m, ${J('t')} AS t, ${J('tut')} AS tut, COUNT(*) AS n FROM events WHERE ${W()} AND ev = 'fm_tick' GROUP BY m, t, tut`),
+      q(`SELECT m, b, COUNT(*) AS n, SUM(picked = 0) AS none, SUM(idle >= 10) AS afk FROM (
+           SELECT ${DEV} AS m, ${fmBucket(J('ft'))} AS b, ${J('picked')} AS picked, ${J('idle')} AS idle
+           FROM events WHERE ${W()} AND ev = 'exit' AND ${J('ft')} IS NOT NULL) GROUP BY m, b`),
+      // --- порівняння збірок ---
+      q(`SELECT ver, MAX(ts) AS last, SUM(ev = 'boot') AS boot, SUM(ev = 'ready') AS ready, SUM(ev = 'start' AND ${J('new')} = 1) AS fresh,
+           SUM(ev GLOB 'fm_*') AS fm, SUM(ev = 'fm_pick') AS pick, SUM(ev = 'fm_tick' AND ${J('t')} = 60) AS m1,
+           SUM(ev = 'exit' AND ${J('ft')} < 60) AS q1, SUM(${FUNNEL[4][1]}) AS del
+         FROM events WHERE ${W()} GROUP BY ver ORDER BY last DESC LIMIT 10`),
+      medians(`ev = 'fm_pick'`, [['ver', J('t')]]),
     ]);
+
+    /** Медіана з medians(): ключ k на пристрої m (-1 — усі разом); null — даних немає. */
+    const medOf = (rows: Row[], k: string, m = -1): number | null => {
+      const r = rows.find((r) => String(r.k) === k && r.m !== null && Number(r.m) === m);
+      return r ? n(r.v) : null;
+    };
+    /** Сума n у рядках пристрою m (і умови f). */
+    const devSum = (rows: Row[], m: number, f: (r: Row) => boolean = () => true) =>
+      rows.filter((r) => r.m !== null && Number(r.m) === m && f(r)).reduce((a, r) => a + n(r.n), 0);
+    const secs = (v: number | null): string => (v === null ? '—' : v < 10 ? `${v.toFixed(1)} с` : mins(v));
+    const loadSec = (v: number | null): string => (v === null ? '—' : `${(v / 1000).toFixed(1)} с`);
 
     // --- плитки ---
     const S = sum[0] ?? {};
@@ -250,19 +361,34 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
     const head = tiles([
       ['Сесій', int(sessions), `нових гравців: ${int(fresh)}`],
       ['Медіана сесії', med[0] ? mins(n(med[0].d)) : '—'],
-      ['Час гри при виході', gt[0]?.n ? mins(n(gt[0].avg)) : '—', 'загальний, у середньому'],
-      ['Завантаження', loadAll ? `${(loadAvg / 1000).toFixed(1)} с` : '—', 'до першого кадру'],
+      ['Час гри при виході', medOf(gtMed, 'gt') !== null ? mins(medOf(gtMed, 'gt')!) : '—', gt[0]?.n ? `загальний, медіана · середнє ${mins(n(gt[0].avg))}` : 'загальний, медіана'],
+      ['Завантаження', loadSec(medOf(loadMed, 'ms')), `до першого кадру, медіана` + (loadAll ? ` · середнє ${(loadAvg / 1000).toFixed(1)} с` : '')],
     ]);
 
     // --- по днях ---
+    const playMap = new Map(play.map((r) => [String(r.d), n(r.np) ? n(r.gt) / n(r.np) : 0]));
+    const dayRows: Cell[][] = daily.map((r) => {
+      const d = String(r.d);
+      const fresh = n(r.fresh);
+      const touch = n(r.fresh_touch);
+      return [
+        d === day ? d : { html: `<a href="${esc(href({ day: d }))}">${esc(d)}</a>` },
+        int(n(r.sessions)),
+        int(fresh),
+        `${int(fresh - touch)} / ${int(touch)}`,
+        ...DAY_STEPS.map((_, i) => `${int(n(r[`k${i}`]))} · ${pct(n(r[`k${i}`]), fresh)}`),
+        playMap.get(d) ? mins(playMap.get(d)!) : '—',
+      ];
+    });
     const dailyHtml =
-      '<section><h2>По днях (UTC)</h2><p class="note">Сесія — одне відкриття гри. Новий гравець — ще не мав збереження.</p>' +
-      dayColumns(daily) +
-      details(
-        table(
-          ['День', 'Сесій', 'Нових гравців', 'Здач сміття', 'Покупок'],
-          daily.map((r) => [String(r.d), int(n(r.sessions)), int(n(r.fresh)), int(n(r.delivers)), int(n(r.buys))]),
-        ),
+      '<section><h2>По днях (UTC)</h2><p class="note">Сесія — одне відкриття гри. Новий гравець — ще не мав збереження. ' +
+      'Натисни на день (стовпчик чи дату в таблиці), щоб побачити весь звіт лише за нього. День — за UTC (у Києві з 02:00 до 02:00).</p>' +
+      dayColumns(daily, (d) => href({ day: d })) +
+      table(
+        ['День', 'Сесій', 'Нових', 'Нових: ПК / телефон', ...DAY_STEPS.map(([k]) => k), 'Час гри нового'],
+        dayRows,
+        'Кроки — скільки разів уперше дійшли до кроку й частка від нових гравців того дня. ' +
+          '«Час гри нового» — оцінка (нижня межа) середнього загального часу гри (без пауз), бо id гравця немає.',
       ) +
       '</section>';
 
@@ -345,10 +471,21 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
           if (!total) return '';
           const avg = rows.reduce((a, r) => a + n(r.avg) * n(r.n), 0) / total;
           const by = new Map(rows.map((r) => [n(r.b), n(r.n)]));
-          return `<h3>${dev} · у середньому ${(avg / 1000).toFixed(1)} с</h3>` + hbars(loadLabels.map((label, i) => ({ label, value: by.get(i) ?? 0, note: pct(by.get(i) ?? 0, total) })));
+          const m = dev === 'ПК' ? 0 : 1;
+          return `<h3>${dev} · медіана ${loadSec(medOf(loadMed, 'ms', m))} · середнє ${(avg / 1000).toFixed(1)} с</h3>` + hbars(loadLabels.map((label, i) => ({ label, value: by.get(i) ?? 0, note: pct(by.get(i) ?? 0, total) })));
         })
         .join('') +
       (load.length ? '' : '<p class="empty">Даних ще немає</p>') +
+      (medOf(loadMed, 'sdk') !== null
+        ? '<h3>Етапи (медіана)</h3>' +
+          table(
+            ['Етап', ...DEVS.map(([, d]) => d)],
+            ([['js', 'Бандл гри запустився (від відкриття)'], ['sdk', 'Чекали SDK'], ['lang', 'Мова'], ['model', 'Моделі'], ['ms', 'Усього до першого кадру']] as Array<[string, string]>).map(
+              ([k, label]) => [label, ...DEVS.map(([m]) => loadSec(medOf(loadMed, k, m)))],
+            ),
+            'Етапи пишуться з 8.12. Мова й моделі вантажаться паралельно після SDK, тож не сумуються.',
+          )
+        : '') +
       '</section>';
 
     // --- решта ---
@@ -362,14 +499,127 @@ export async function report(req: Request, env: ReportEnv): Promise<Response> {
       table(['Подія', 'Разів'], all.map((r) => [String(r.ev), int(n(r.n))])) +
       '</section>';
 
-    // --- навігація ---
-    const link = (d: number, x: string, label: string) =>
-      d === days && x === ver ? `<b>${esc(label)}</b>` : `<a href="?days=${d}${x ? '&v=' + encodeURIComponent(x) : ''}">${esc(label)}</a>`;
-    const nav =
-      `<nav>Період: ${[1, 7, 30, 90].map((d) => link(d, ver, `${d} дн.`)).join('')}</nav>` +
-      `<nav>Збірка: ${link(days, '', 'усі')}${versions.map((r) => link(days, String(r.ver), `${r.ver} (${int(n(r.n))})`)).join('')}</nav>`;
+    // --- перша хвилина ---
+    const freshBy = DEVS.map(([m]) => devSum(freshDev, m));
+    const fmTiles = tiles(
+      DEVS.flatMap(([m, d], i): Array<[string, string, string?]> => {
+        const boot = devSum(bootDev, m, (r) => r.ev === 'boot');
+        const ready = devSum(bootDev, m, (r) => r.ev === 'ready');
+        const m1 = devSum(ticks, m, (r) => n(r.t) === 60);
+        const pick = devSum(fmCnt, m, (r) => r.ev === 'fm_pick');
+        return [
+          [`${d}: відкрили → перший кадр`, boot ? pct(ready, boot) : '—', boot ? `${int(boot)} → ${int(ready)}` : 'boot пишеться з 8.12'],
+          [`${d}: грали ≥ 1 хв`, pct(m1, freshBy[i]), `${int(m1)} з ${int(freshBy[i])} нових`],
+          [`${d}: до першого підбору`, secs(medOf(fmMed, 'fm_pick', m)), `медіана · підібрали ${int(pick)} (${pct(pick, freshBy[i])})`],
+        ];
+      }),
+    );
+    const hows = (ev: string): string =>
+      DEVS.map(([m, d]) => {
+        const list = fmCnt.filter((r) => r.ev === ev && r.how !== null && r.m !== null && Number(r.m) === m).sort((a, b) => n(b.n) - n(a.n));
+        return list.length ? `${d}: ${list.map((r) => `${r.how} ${int(n(r.n))}`).join(', ')}` : '';
+      })
+        .filter(Boolean)
+        .join(' · ') || '—';
+    const fmSteps = table(
+      ['Що зробили вперше', ...DEVS.map(([, d]) => `${d}: разів · від нових · медіана t`), 'Як'],
+      FM.map(([ev, label]) => [
+        label,
+        ...DEVS.map(([m], i) => {
+          const c = devSum(fmCnt, m, (r) => r.ev === ev);
+          return c ? `${int(c)} · ${pct(c, freshBy[i])} · ${secs(medOf(fmMed, ev, m))}` : '—';
+        }),
+        hows(ev),
+      ]),
+      't — секунди від першого кадру. Як: move — keys / stick, look — mouse (права кнопка) / lock (захоплений курсор) / touch / keys (Q, R), ' +
+        'click — near / far, pick — click / key / goto / net, скасування — keys / stuck (уперлись у камінь).',
+    );
+    const fmLabels = FM_EDGES.map((e, i) => `${i ? FM_EDGES[i - 1] : 0}–${e} с`).concat(`${FM_EDGES[FM_EDGES.length - 1]}+ с`);
+    const fmLine = table(
+      ['Інтервал', ...DEVS.flatMap(([, d]) => [`${d}: грають на кінець`, `${d}: вийшли`, `${d}: підібрали`])],
+      fmLabels.map((label, b) => [
+        label,
+        ...DEVS.flatMap(([m], i) => {
+          const alive = b < FM_EDGES.length ? devSum(ticks, m, (r) => n(r.t) === FM_EDGES[b]) : null;
+          const ex = exitFm.find((r) => r.m !== null && Number(r.m) === m && n(r.b) === b);
+          const picked = devSum(fmPickB, m, (r) => n(r.b) <= b);
+          return [
+            alive === null ? '—' : `${int(alive)} · ${pct(alive, freshBy[i])}`,
+            ex ? `${int(n(ex.n))} · без сміття ${int(n(ex.none))} · AFK ${int(n(ex.afk))}` : '0',
+            `${int(picked)} · ${pct(picked, freshBy[i])}`,
+          ];
+        }),
+      ]),
+      'Грають — дійшли до зрізу на кінці інтервалу (вкладка відкрита). Вийшли — перший вихід нового гравця (сховав чи закрив вкладку) ' +
+        'на цьому інтервалі; «без сміття» — не підняв жодного, AFK — 10+ с без вводу. Підібрали — наростаючим підсумком.',
+    );
+    const fmTicks = DEVS.map(([m, d]) => {
+      const rows = ticks.filter((r) => r.m !== null && Number(r.m) === m).sort((a, b) => n(a.t) - n(b.t));
+      if (!rows.length) return '';
+      return (
+        `<h3>Зрізи · ${d}</h3>` +
+        table(
+          ['t', 'Грають', 'Сер. підібрано', 'Нічого не підібрали', 'AFK ≥ 10 с', 'Сер. FPS', 'FPS < 30', 'Підказка на екрані'],
+          rows.map((r) => {
+            const tuts = tickTut
+              .filter((x) => x.m !== null && Number(x.m) === m && n(x.t) === n(r.t))
+              .sort((a, b) => n(b.n) - n(a.n))
+              .slice(0, 3)
+              .map((x) => `${x.tut ?? 'немає'} ${int(n(x.n))}`)
+              .join(', ');
+            return [`${n(r.t)} с`, int(n(r.n)), n(r.picked).toFixed(1), `${int(n(r.none))} · ${pct(n(r.none), n(r.n))}`,
+              `${int(n(r.afk))} · ${pct(n(r.afk), n(r.n))}`, int(n(r.fps)), `${int(n(r.slow))} · ${pct(n(r.slow), n(r.n))}`, tuts || '—'];
+          }),
+        )
+      );
+    }).join('');
+    const fmHtml =
+      '<section><h2>Перша хвилина нового гравця</h2><p class="note">Лише перша сесія нового гравця (ще без збереження), збірки з 8.12. ' +
+      'Частки — від нових гравців на пристрої за період (лише збірок, що вже пишуть ці події). «Відкрили» — подія boot з index.html, ще до SDK і гри (усі гравці, не лише нові).</p>' +
+      fmTiles +
+      (fmCnt.length || ticks.length ? fmSteps + '<h3>Шкала 0–120 с</h3>' + fmLine + fmTicks : '<p class="empty">Даних ще немає</p>') +
+      '</section>';
 
-    body = nav + head + dailyHtml + funnelHtml + tutHtml + durHtml + exitHtml + seasHtml + buysHtml + adsHtml + loadHtml + miscHtml;
+    // --- збірки ---
+    const verHtml =
+      '<section><h2>Збірки</h2><p class="note">Як змінюється перша хвилина від збірки до збірки (найновіші — вгорі). ' +
+      'Збірки до 8.12 не мають подій першої хвилини — там «—».</p>' +
+      table(
+        ['Збірка', 'Відкрили', 'Перший кадр', 'Нових', 'Підібрали', 'Медіана до підбору', 'Грали ≥ 1 хв', 'Вийшли < 1 хв', 'Перша здача'],
+        vers.map((r) => {
+          const v = String(r.ver ?? '');
+          const fresh = n(r.fresh);
+          const fm = n(r.fm) > 0;
+          return [
+            v === ver ? v || '—' : { html: `<a href="${esc(href({ v }))}">${esc(v || '—')}</a>` },
+            n(r.boot) ? int(n(r.boot)) : '—',
+            n(r.boot) ? `${int(n(r.ready))} · ${pct(n(r.ready), n(r.boot))}` : int(n(r.ready)),
+            int(fresh),
+            fm ? `${int(n(r.pick))} · ${pct(n(r.pick), fresh)}` : '—',
+            fm ? secs(medOf(verMed, v)) : '—',
+            fm ? `${int(n(r.m1))} · ${pct(n(r.m1), fresh)}` : '—',
+            fm ? `${int(n(r.q1))} · ${pct(n(r.q1), fresh)}` : '—',
+            `${int(n(r.del))} · ${pct(n(r.del), fresh)}`,
+          ];
+        }),
+      ) +
+      '</section>';
+
+    // --- навігація ---
+    const link = (on: boolean, to: string, label: string) => (on ? `<b>${esc(label)}</b>` : `<a href="${esc(to)}">${esc(label)}</a>`);
+    // Останні 7 календарних днів (UTC), найновіший — першим
+    const lastDays = Array.from({ length: 7 }, (_, i) => new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10));
+    const plats: Array<[string, string]> = [['', 'усі'], ['crazygames', 'CrazyGames'], ['web', 'сайт']];
+    const nav =
+      `<nav>Період: ${[1, 7, 30, 90].map((d) => link(!day && d === days, href({ days: d, day: '' }), `${d} дн.`)).join('')}</nav>` +
+      `<nav>День: ${lastDays.map((d, i) => link(d === day, href({ day: d }), i === 0 ? 'сьогодні' : i === 1 ? 'вчора' : d.slice(5))).join('')}</nav>` +
+      `<nav>Платформа: ${plats.map(([p, label]) => link(p === plat, href({ p }), label)).join('')}</nav>` +
+      `<nav>Пристрій: ${([['', 'усі'], ['pc', 'ПК'], ['phone', 'телефон']] as Array<[string, string]>).map(([d, label]) => link(d === dev, href({ d }), label)).join('')}</nav>` +
+      `<nav>Збірка: ${link(!ver, href({ v: '' }), 'усі')}${versions.map((r) => link(String(r.ver) === ver, href({ v: String(r.ver) }), `${r.ver} (${int(n(r.n))})`)).join('')}</nav>` +
+      (day ? `<p class="note">Показано лише ${esc(day)} (UTC).</p>` : '') +
+      (dev && from < Date.UTC(2026, 11, 9) ? `<p class="note">До 8.12 пристрій записаний лише для старту гри, тож кроки воронки за ті дні з фільтром пристрою — нулі.</p>` : '');
+
+    body = nav + head + fmHtml + verHtml + dailyHtml + funnelHtml + tutHtml + durHtml + exitHtml + seasHtml + buysHtml + adsHtml + loadHtml + miscHtml;
   } catch (e) {
     body = `<p>Не вдалося отримати дані: ${esc(e instanceof Error ? e.message : e)}</p>`;
   }

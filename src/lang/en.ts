@@ -6,11 +6,10 @@ import type { SpeciesId, UpgradeId } from '../config';
  */
 const en = {
   title: 'Clean the Ocean',
-  introTitle: 'The ocean needs you!',
-  introText: 'Trash is choking the sea. Collect it, bring it to the boat for coins and upgrade your gear — and watch the ocean come back to life.',
-  introGo: 'Dive in!',
-  tutDoneTitle: "Training complete!",
-  tutDoneText: "Now explore the sea, upgrade your gear and bring the ocean back to life!",
+  introBanner: 'Trash is choking the ocean',
+  introBannerSub: 'Give the fish their home back!',
+  tutDoneTitle: 'First step to saving the ocean — done!',
+  tutDoneText: 'Next: clean {zone} to {pct}% — reward +{n} 💰',
   regions: { bay: 'The Bay', reef: 'Coral Reef', kelp: 'Kelp Forest', harbor: 'The Harbor', trench: 'Deep Trench' },
   zones: {
     bay: ['Shallows', 'Reefs', 'Slope', 'The Deep'],
@@ -19,9 +18,11 @@ const en = {
     harbor: ['The Pier', 'Shipping Lane', 'Shipwreck', 'Harbor Trench'],
     trench: ['Shelf Edge', 'Canyon', 'Twilight Zone', 'The Abyss'],
   },
-  zoneClean: '{zone} · {pct}% clean',
+  zoneClean: '{zone} ({i}/{n}) · {pct}%',
   depth: '{n} m',
   clickToLook: '🖱 Click the game to control the camera with the mouse',
+  /** Курсор довго тримають на смітті поруч — підказка, як його підібрати ({key} — клавіша). */
+  grabHint: 'Click or press {key}',
   padMove: 'Swim',
   /** Поступовий туторіал (src/tutorial.ts): заголовок + короткий другий рядок. */
   tut: {
@@ -33,11 +34,8 @@ const en = {
     lookClick: 'click the game, then move the mouse',
     lookDrag: 'drag with the right mouse button, or {q} · {r}',
     lookTouch: 'swipe on the right half of the screen',
-    grab: 'Pick up trash',
     grabClick: 'click it · {key} when close',
     grabTap: 'tap it',
-    grabMove: 'swim with {keys} · click the trash',
-    grabMoveTouch: 'joystick to swim · tap the trash',
     o2: 'Watch your oxygen',
     o2Sub: 'collect trash while your air lasts',
     deliver: 'Swim back to the boat',
@@ -50,8 +48,8 @@ const en = {
     buyAwaySub: 'you can buy an upgrade there',
     again: 'Nice! Back to the trash',
     againSub: 'every upgrade lets you dive longer and deeper',
-    autonet: 'Auto-net',
-    autonetSub: 'collects nearby trash by itself — you can afford it',
+    autonet: 'Bigger auto-net',
+    autonetSub: 'collects trash from farther away — you can afford it',
     cleaners: 'Cleaner fish are back',
     cleanersSub: 'hire them at the boat: Helpers tab',
     anchor: 'The boat can move further',
@@ -73,6 +71,7 @@ const en = {
     dolphin: 'The dolphin will tow you to the collector',
     dolphinKeys: 'press {key} or the 🐬 button',
     dolphinTouch: 'tap the 🐬 button',
+    swimTo: 'Swim up to the trash — it collects itself',
   },
   /** Налаштування й довідка (Hud.showSettings). */
   help: {
@@ -111,7 +110,6 @@ const en = {
   adFree: '📺 Free',
   adFail: 'No ad available right now',
   bagFull: 'Bag full — back to the collector!',
-  lowO2: 'Low oxygen!',
   delivered: '+{n} 💰 trash delivered',
   milestone: '{zone} {pct}% — {text} +{n} 💰',
   milestoneText: ['', 'corals are reviving', 'fish are returning', 'the water is clearing', 'zone cleaned! 🎉'],
@@ -122,9 +120,13 @@ const en = {
   rescuedDolphin: 'Dolphin rescued! It can tow you to the boat 🐬',
   boatMoved: 'Boat anchored: {zone}',
   faintTitle: 'Out of oxygen!',
+  o2Back: 'Back to the boat!',
+  o2BackSub: 'Air is running low — just enough for the way back',
+  faintFirst: 'Watch your air!',
+  faintFirstSub: 'This time you keep the haul. Next time the trash will sink back to the seabed.',
+  faintLost: 'Out of air! Trash sank back to the seabed: {n} — you can pick it up again',
   faintText: 'You dropped a haul worth {n} 💰',
   faintKeep: '📺 Keep the haul',
-  faintToast: 'Out of oxygen! Haul lost',
   ok: 'OK',
   tabs: { gear: 'Gear', helpers: 'Helpers', boat: 'Boat', map: 'Map' },
   upgrades: {

@@ -53,13 +53,33 @@ export interface Shot {
   setup?: (g: Game) => void;
   /** Щокадру: t — секунди від початку запису сцени (під час pre — від'ємні). */
   tick?: (g: Game, t: number) => void;
+  /** Своє кадрування для 2:3, якщо загальне ховає головне. */
+  portrait?: Partial<Look>;
+  /** Свій фільтр кольору замість FILTER (риф і так світлий). */
+  filter?: string;
 }
 
 const FPS = 60;
 const DT = 1 / FPS;
-const COVER = 0.7;
+const COVER = 0.3;
 const FADE = 0.35;
 const KEY = 'clean-ocean-save-v3';
+
+/**
+ * Кадрування під сторінку гри CrazyGames. На мобільних видно лише верх відео: нижче лежить картка-обкладинка
+ * (~38–59% висоти кадру 2:3) і темний градієнт, тож водолаз має бути у верхній третині. tilt — наскільки
+ * опустити погляд камери (рад; усе в кадрі зсувається вгору), zoom — множник відстані камери.
+ */
+interface Look {
+  tilt: number;
+  zoom: number;
+}
+const lookFor = (portrait: boolean, shot?: Shot): Look =>
+  portrait ? { tilt: 0.45, zoom: 0.8, ...shot?.portrait } : { tilt: 0.2, zoom: 0.85 };
+/** Сторінка порталу ще й притемнює відео — робимо кадр світлішим і соковитішим. */
+const FILTER = 'brightness(1.15) saturate(1.2) contrast(1.05)';
+/** Картка-обкладинка на мобільній сторінці гри, у частках кадру 2:3: x0, y0, x1, y1. */
+const CARD = [0.226, 0.38, 0.776, 0.586];
 
 const ALL_SPECIES = 'sardine cleaner clown crab tang parrot turtle ray dolphin tuna lantern sunfish whale seahorse moray shark manta urchin otter seal starfish octopus conger glowjelly squid angler'.split(' ');
 
@@ -91,123 +111,188 @@ const ramp = (t: number, t0: number, t1: number, a: number, b: number) => {
   return a + (b - a) * k * k * (3 - 2 * k);
 };
 
-// Яскравий початок (CTR прев'ю): риф, черепаха виривається з сітки → Бухта: брудно, збираємо сміття →
-// гавань: мішки піднімають контейнер → западина: ліхтар і кит → ламінарії й тунці → фінал: Бухта оживає.
-// Разом з обкладинкою 0.7 + 19.2 = 19.9 с
+/** Купа сміття, яку водолаз збирає в першій сцені. */
+type Pile = Set<TrashItem>;
+
+/**
+ * Кіно-трюк для перших секунд: найгустіша купа сміття поясу «важить» рівно стільки, скільки бракує до 100%,
+ * а решту сміття поясу прибрано (не рахуючись у чистоті) — після купи зона справді чиста. Водолаз збирає купу за пару
+ * секунд, і пояс проходить усі віхи поспіль: хвилі оживлення, корали розквітають з іскрами, трава зеленіє, припливають
+ * нові види, а в кінці — парад мешканців. Водолаз стає за `back` м від купи (з боку берега) і дивиться на неї.
+ */
+function bloomPile(g: Game, band: number, r: number, back: number): Pile {
+  const left = g.trash.items.filter((it) => it.band === band && it.state === 'idle' && !it.special);
+  const near = (a: TrashItem, b: TrashItem) => Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z) < r;
+  let center = left[0];
+  let most = -1;
+  for (const a of left) {
+    const k = left.filter((b) => near(a, b)).length;
+    if (k > most) {
+      most = k;
+      center = a;
+    }
+  }
+  const pile = left.filter((b) => near(center, b));
+  const t = g.trash as unknown as { bandTotal: number[]; bandTaken: number[]; deliver(items: TrashItem[]): void };
+  const need = t.bandTotal[band] - t.bandTaken[band];
+  for (const it of g.trash.items) if (it.band === band && it.state === 'idle') it.clean = 0;
+  for (const it of pile) it.clean = need / pile.length;
+  t.deliver(left.filter((it) => !pile.includes(it)));
+  g.teleport(center.pos.x, center.pos.z - back);
+  return new Set(pile);
+}
+
+/**
+ * Прибрати сміття, що плаває в товщі води біля водолаза (близько до камери воно закриває пів кадру), і все сміття
+ * в колі `cam` м біля точки (cx, cz) — там, де стоїть камера.
+ */
+function clearDrift(g: Game, r: number, cx = 0, cz = 0, cam = 0): void {
+  const t = g.trash as unknown as { deliver(items: TrashItem[]): void };
+  const p = g.diver.pos;
+  t.deliver(
+    g.trash.items.filter(
+      (it) =>
+        it.state === 'idle' &&
+        !it.special &&
+        ((it.drift && Math.hypot(it.pos.x - p.x, it.pos.z - p.z) < r) || Math.hypot(it.pos.x - cx, it.pos.z - cz) < cam),
+    ),
+  );
+}
+
+/**
+ * Історія: перші ~4 с — уся суть гри одним кадром: водолаз збирає купу сміття, і море на очах оживає
+ * (корали з іскрами, зелена трава, нові риби, парад мешканців). Далі — розрізає сітку: черепаха вільна →
+ * звільняє дельфіна → кораловий риф розквітає хвилями → фінал: чистий риф, повно риб, урятовані тварини поруч.
+ * Разом з обкладинкою 0.3 + 15.9 = 16.2 с.
+ */
+let pile: Pile | null = null;
+
 export const SHOTS: Shot[] = [
   {
-    // Риф: водолаз розрізає сітку — черепаха вільна
-    region: 'reef',
-    dur: 3.4,
-    pre: 1.0,
+    // Збирає купу сміття → зона оживає: корали розквітають, трава зеленіє, клоуни й краби припливають, парад риб
+    region: 'bay',
+    dur: 3.6,
+    pre: 0.2,
+    save: (rs) => {
+      Object.assign(rs.levels, { magnet: 2, cargo: 8, speed: 6 });
+      // Клоуни й краби ще не знайдені — з'являться, коли зона стане чистішою (пропливуть повз водолаза)
+      rs.species = rs.species.filter((id) => id !== 'clown' && id !== 'crab');
+    },
     setup: (g) => {
-      g.cleanBand(0, 1);
-      g.cleanBand(1, 0.9);
-      g.teleport(-9, 67.4);
+      g.cleanBand(0, 0.3);
+      pile = bloomPile(g, 0, 6, 8);
     },
     tick: (g, t) => {
-      g.yaw = ramp(t, -1, 3.4, -0.9, 0.2);
+      collector(g, (it) => !!pile?.has(it));
+      g.yaw = ramp(t, -0.3, 3.6, -0.25, 0.35);
+      g.pitch = ramp(t, 0.8, 3.6, 0.42, 0.55);
+      g.dist = ramp(t, 0.8, 3.6, 6.5, 9.5);
+    },
+    // У вузькому кадрі ближня камера обрізає водолаза краями — відходимо далі
+    portrait: { tilt: 0.45, zoom: 1.2 },
+  },
+  {
+    // Розрізає сітку — черепаха вільна й пропливає повз
+    region: 'bay',
+    dur: 2.6,
+    pre: 1.4,
+    setup: (g) => {
+      g.cleanBand(0, 0.5);
+      g.teleport(-10, 59.4);
+      clearDrift(g, 16);
+    },
+    tick: (g, t) => {
+      g.yaw = ramp(t, -1.4, 2.6, -0.9, 0.2);
       g.pitch = 0.42;
       g.dist = 6.5;
     },
   },
   {
-    // Бухта до прибирання: каламутна вода, водолаз з автосіткою збирає сміття
+    // Звільняє дельфіна, а черепаха вже пливе поруч
     region: 'bay',
-    dur: 3.0,
-    pre: 0.5,
-    save: (rs) => (rs.levels.magnet = 3),
-    setup: (g) => g.teleport(0, 9),
-    tick: (g, t) => {
-      collector(g);
-      g.yaw = ramp(t, -0.5, 3.0, -0.5, 0.1);
-      g.pitch = 0.55;
-      g.dist = 6.5;
-    },
-  },
-  {
-    // Гавань: надувні мішки піднімають затонулий контейнер біля корабля
-    region: 'harbor',
-    dur: 3.2,
-    pre: 1.6,
-    setup: (g) => {
-      g.cleanBand(0, 1);
-      g.cleanBand(1, 1);
-      g.cleanBand(2, 0.6);
-      // Збоку від контейнера, за його краєм (не всередині), але в межах досяжності мішків
-      const car = nearest(g, -9, 113, (it) => it.special === 'lift');
-      if (car) {
-        const r = car.radius + 1.3;
-        g.teleport(car.pos.x - Math.cos(-0.9) * r, car.pos.z + Math.sin(-0.9) * r);
-      }
-    },
-    tick: (g, t) => {
-      g.yaw = ramp(t, -1.6, 3.2, -0.5, 0.3);
-      g.pitch = ramp(t, -1.6, 3.2, 0.55, 0.25);
-      g.dist = 9;
-    },
-  },
-  {
-    // Западина: темрява, ліхтар — і кит виривається з сітки
-    region: 'trench',
     dur: 2.6,
-    pre: 5.3,
-    // Кит ще не знайдений — тож після сітки пропливає повз, а не просто зникає
-    save: (rs) => (rs.species = rs.species.filter((s) => s !== 'whale')),
-    setup: (g) => {
-      g.cleanBand(0, 1);
-      g.cleanBand(1, 1);
-      g.cleanBand(2, 0.7);
-      g.teleport(3, 160.5);
-    },
-    tick: (g, t) => {
-      if (g.modal) g.action('win:ok');
-      g.yaw = ramp(t, -5.3, 2.6, -0.6, 0.2);
-      g.pitch = ramp(t, -1, 2.6, 0.5, 0.35);
-      g.dist = ramp(t, -1, 2.6, 9, 10);
-    },
-  },
-  {
-    // Ламінарієвий ліс, косяк тунців, урятовані тюлень і черепаха пливуть поруч
-    region: 'kelp',
-    dur: 3.4,
     pre: 1.2,
     setup: (g) => {
-      g.cleanBand(0, 1);
-      g.cleanBand(1, 0.9);
-      g.teleport(0, 58);
-      const p = g.diver.pos.clone();
-      g.helpers.addSeal(p.clone().add(new THREE.Vector3(1.5, 0.5, -1)));
-      g.helpers.addTurtle(p.clone().add(new THREE.Vector3(-1.5, 0.8, -1.5)));
-    },
-    tick: (g) => {
-      collector(g, (it) => it.pos.z > g.diver.pos.z + 4 && !it.special);
-      g.yaw = 0.15;
-      g.pitch = 0.22;
-      g.dist = 8;
-    },
-  },
-  {
-    // Фінал: зону Бухти дочищено — каламутна вода стає блакитною, хвиля оживлення, риби повертаються
-    region: 'bay',
-    dur: 3.6,
-    pre: 0.5,
-    setup: (g) => {
-      g.teleport(-5, 22);
-      g.cleanBand(0, 0.7);
+      g.cleanBand(0, 0.8);
+      g.cleanBand(1, 0.5);
+      // З боку, де сітку не закривають бочки; камера дивиться назад — дельфін пливе просто в кадр
+      g.teleport(-6, 114.5);
+      // Камера дивиться назад (на −z) — стоїть приблизно на 7 м далі по z
+      clearDrift(g, 16, -6, 122, 7);
+      g.helpers.addTurtle(g.diver.pos.clone().add(new THREE.Vector3(1.5, 0.8, 1.5)));
     },
     tick: (g, t) => {
-      if (t >= 0.3 && t < 0.3 + DT) g.cleanBand(0, 1);
-      g.yaw = ramp(t, -0.5, 3.6, 0.4, -0.4);
-      g.pitch = ramp(t, -0.5, 3.6, 0.75, 0.45);
-      g.dist = ramp(t, -0.5, 3.6, 8, 10);
+      g.yaw = ramp(t, -1.2, 2.6, 2.95, 3.35);
+      g.pitch = 0.26;
+      g.dist = 8;
     },
+    portrait: { tilt: 0.28, zoom: 1 },
+  },
+  {
+    // Кораловий риф розквітає хвилями від водолаза: корали з іскрами, нові риби пропливають повз, камера відлітає
+    region: 'reef',
+    dur: 3.6,
+    pre: 0.8,
+    save: (rs) => {
+      rs.rescued = rs.rescued.map(() => true);
+      rs.species = rs.species.filter((id) => !['crab', 'seahorse', 'parrot', 'moray'].includes(id));
+    },
+    setup: (g) => {
+      g.cleanBand(0, 0.5);
+      g.cleanBand(1, 0.4);
+      g.teleport(0, 52);
+    },
+    tick: (g, t) => {
+      // Перша хвиля — ще в розгоні: сцена починається, коли нові риби вже припливають
+      if (t >= -0.3 && t < -0.3 + DT) g.cleanBand(0, 1);
+      if (t >= 0.7 && t < 0.7 + DT) g.cleanBand(1, 1);
+      g.yaw = ramp(t, -0.8, 3.6, -0.5, 0.4);
+      g.pitch = ramp(t, -0.8, 3.6, 0.4, 0.6);
+      g.dist = ramp(t, -0.8, 3.6, 7, 12);
+    },
+    portrait: { tilt: 0.4, zoom: 0.9 },
+    filter: 'saturate(1.1)',
+  },
+  {
+    // Фінал: чистий кораловий риф, косяки риб, урятовані черепахи й дельфін пливуть з водолазом
+    region: 'reef',
+    dur: 3.5,
+    pre: 1.5,
+    save: (rs) => (rs.rescued = rs.rescued.map(() => true)),
+    setup: (g) => {
+      g.cleanBand(0, 1);
+      g.cleanBand(1, 1);
+      g.cleanBand(2, 1);
+      // Кораловий сад: хірурги, корали
+      g.teleport(0, 74);
+      const p = g.diver.pos;
+      g.helpers.addTurtle(p.clone().add(new THREE.Vector3(-1.6, 0.8, -1.2)));
+      g.helpers.addTurtle(p.clone().add(new THREE.Vector3(1.8, 1.2, -2)));
+      g.helpers.addDolphin(p.clone().add(new THREE.Vector3(2.5, 1.5, 1)));
+    },
+    tick: (g, t) => {
+      g.yaw = ramp(t, -1.5, 3.5, -0.35, 0.35);
+      g.pitch = ramp(t, -1.5, 3.5, 0.35, 0.25);
+      g.dist = ramp(t, -1.5, 3.5, 8, 9.5);
+    },
+    portrait: { tilt: 0.36, zoom: 1 },
+    filter: 'saturate(1.1)',
   },
 ];
 
 class Trailer {
   status = 'idle';
   private backup: string | null | undefined;
+  private portrait = false;
+  private look: Look = lookFor(false);
+
+  /** Один кадр сцени: камера сцени, ближче на look.zoom, погляд нижче на look.tilt. */
+  private advance(g: Game, shot: Shot, t: number): void {
+    shot.tick?.(g, t);
+    g.dist *= this.look.zoom;
+    g.step(DT);
+    g.camera.rotateX(-this.look.tilt);
+  }
 
   /** Зберегти справжнє збереження гравця (один раз за запис). */
   private hold(): void {
@@ -240,8 +325,11 @@ class Trailer {
   /** Підставити збереження для сцени й зібрати її море. */
   private async load(shot: Shot): Promise<Game> {
     this.hold();
+    this.look = lookFor(this.portrait, shot);
     const S = loadSave() ?? defaultSave();
     Object.assign(S, { region: shot.region, tutorial: 2, muted: true, mapNotified: ['reef', 'kelp', 'harbor', 'trench'] });
+    // Не перший запуск — інакше вітальне вікно ставить гру на паузу (водолаз стоїть, сітки не ріжуться)
+    S.time ||= 600;
     S.regions = { ...S.regions, [shot.region]: undefined };
     const rs = regionSave(S, shot.region);
     rs.anchorsOwned = rs.anchorNotified = 3;
@@ -256,45 +344,43 @@ class Trailer {
     shot.setup?.(g);
     g.snapCamera();
     const pre = Math.round((shot.pre ?? 0) * FPS);
-    for (let i = 0; i < pre; i++) {
-      shot.tick?.(g, (i - pre) * DT);
-      g.step(DT);
-    }
+    for (let i = 0; i < pre; i++) this.advance(g, shot, (i - pre) * DT);
     return g;
   }
 
   /** Знімок сцени через t секунд → .shots/<name>.jpg. */
   async peek(i: number, t = 0, name = 'peek'): Promise<string> {
-    try {
-      const shot = SHOTS[i];
-      const g = await this.load(shot);
-      for (let k = 0; k < Math.round(t * FPS); k++) {
-        shot.tick?.(g, k * DT);
-        g.step(DT);
-      }
-      g.render();
-      await this.saveShot(g.renderer.domElement, name);
-      return `peek ${i} @ ${t}s → .shots/${name}.jpg`;
-    } finally {
-      await this.release();
-    }
+    return this.peeks(i, [t], name);
   }
 
-  /** Кілька знімків поспіль з однієї сцени (без перезавантаження між ними). */
-  async peeks(i: number, times: number[], name = 'peek'): Promise<string> {
+  /**
+   * Кілька знімків поспіль з однієї сцени (без перезавантаження між ними) → .shots/<name>_N.jpg.
+   * Кадрування й фільтр — як у record() для вікна з таким самим співвідношенням сторін; у портреті
+   * поверх намальовано картку-обкладинку й градієнт мобільної сторінки CrazyGames (mask = false — без них).
+   */
+  async peeks(i: number, times: number[], name = 'peek', mask = true): Promise<string> {
+    this.portrait = innerHeight > innerWidth;
+    const ys: number[] = [];
     try {
       const shot = SHOTS[i];
       const g = await this.load(shot);
       let k = 0;
       for (const [j, t] of times.entries()) {
-        for (; k < Math.round(t * FPS); k++) {
-          shot.tick?.(g, k * DT);
-          g.step(DT);
-        }
+        for (; k < Math.round(t * FPS); k++) this.advance(g, shot, k * DT);
         g.render();
-        await this.saveShot(g.renderer.domElement, `${name}_${j}`);
+        ys.push(Math.round((1 - g.diver.pos.clone().project(g.camera).y) * 50));
+        const c = g.renderer.domElement;
+        const out = document.createElement('canvas');
+        out.width = c.width;
+        out.height = c.height;
+        const ctx = out.getContext('2d')!;
+        ctx.filter = shot.filter ?? FILTER;
+        ctx.drawImage(c, 0, 0);
+        ctx.filter = 'none';
+        if (mask && c.height > c.width) drawMask(ctx, c.width, c.height);
+        await this.saveShot(out, times.length > 1 ? `${name}_${j}` : name);
       }
-      return `${times.length} знімків → .shots/${name}_N.jpg`;
+      return `${times.length} знімк. → .shots/${name}${times.length > 1 ? '_N' : ''}.jpg; водолаз на ${ys.join(', ')}% висоти від верху`;
     } finally {
       await this.release();
     }
@@ -307,6 +393,7 @@ class Trailer {
 
   async record(w: number, h: number, shots: Shot[] = SHOTS): Promise<string> {
     this.status = 'starting';
+    this.portrait = h > w;
     const out = document.createElement('canvas');
     out.width = w;
     out.height = h;
@@ -353,10 +440,11 @@ class Trailer {
         const n = Math.round(shot.dur * FPS);
         const fade = Math.round(FADE * FPS);
         for (let i = 0; i < n; i++) {
-          shot.tick?.(g, i * DT);
-          g.step(DT);
+          this.advance(g, shot, i * DT);
           g.render();
+          ctx.filter = shot.filter ?? FILTER;
           fit(ctx, c, c.width, c.height);
+          ctx.filter = 'none';
           if (i < fade) {
             ctx.globalAlpha = 1 - i / fade;
             ctx.drawImage(prev, 0, 0);
@@ -380,6 +468,17 @@ class Trailer {
       await this.release();
     }
   }
+}
+
+/** Що закриває відео на мобільній сторінці гри: картка-обкладинка й темний градієнт донизу (для peeks). */
+function drawMask(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  const grad = ctx.createLinearGradient(0, h * 0.4, 0, h * 0.6);
+  grad.addColorStop(0, 'rgba(18,18,28,0)');
+  grad.addColorStop(1, 'rgba(18,18,28,0.95)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, h * 0.4, w, h * 0.6);
+  ctx.fillStyle = 'rgba(255,80,160,0.85)';
+  ctx.fillRect(CARD[0] * w, CARD[1] * h, (CARD[2] - CARD[0]) * w, (CARD[3] - CARD[1]) * h);
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

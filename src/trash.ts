@@ -89,6 +89,8 @@ export class TrashField {
   onClean: () => void = () => {};
   /** Місця мішка, зайняті предметами, що вже летять/пливуть до водолаза. */
   reserved = 0;
+  /** Скільки предметів за весь час підхопила автосітка (для аналітики: як гравець підбирає). */
+  netPicked = 0;
   private readonly meshes: THREE.InstancedMesh[] = [];
   private readonly bandTotal = new Array<number>(BAND_COUNT).fill(0);
   private readonly bandTaken = new Array<number>(BAND_COUNT).fill(0);
@@ -271,8 +273,11 @@ export class TrashField {
     this.glintMat.uniforms.uSight.value = Math.min(sight, 1e4);
   }
 
-  /** Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. `diverVel` — швидкість водолаза. */
-  update(dt: number, diver: THREE.Vector3, diverVel: THREE.Vector3, radius: number, freeSlots: number): TrashItem[] {
+  /**
+   * Підтягує сміття в радіусі сітки; повертає те, що потрапило в мішок цього кадру. `diverVel` — швидкість водолаза,
+   * `bag` — куди летить підібране (сумка на поясі водолаза).
+   */
+  update(dt: number, diver: THREE.Vector3, diverVel: THREE.Vector3, radius: number, freeSlots: number, bag: THREE.Vector3 = diver): TrashItem[] {
     this.glintMat.uniforms.uTime.value += dt;
     this.t += dt;
     this.driftAll();
@@ -292,14 +297,15 @@ export class TrashField {
           this.take(it);
           this.setGlint(it, false);
           free -= it.slots;
+          this.netPicked++;
           this.onLeave(it);
         }
       } else if (it.state === 'flying') {
         // Летить разом із водолазом і ще наближається. Без цього на повній швидкості відставало б на v/7 м і не долітало,
         // доки не загальмуєш: місця в мішку зайняті тим, що летить, нове не береться, а потім усе падає в мішок разом
-        it.pos.addScaledVector(diverVel, dt).lerp(diver, k);
-        const d = it.pos.distanceTo(diver);
-        if (d < 0.45) {
+        it.pos.addScaledVector(diverVel, dt).lerp(bag, k);
+        const d = it.pos.distanceTo(bag);
+        if (d < 0.3) {
           this.handToDiver(it);
           got.push(it);
         } else {

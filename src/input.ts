@@ -406,6 +406,11 @@ export class Input {
     return z;
   }
 
+  /** Водолаз пливе джойстиком (а не клавішами). */
+  get stickOn(): boolean {
+    return this.jx !== 0 || this.jy !== 0;
+  }
+
   /** Поворот камери клавішами: R — праворуч (+1), Q — ліворуч (−1). */
   get turn(): number {
     return (this.keys.has('KeyR') ? 1 : 0) - (this.keys.has('KeyQ') ? 1 : 0);

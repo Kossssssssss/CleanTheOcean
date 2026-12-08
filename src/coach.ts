@@ -86,7 +86,7 @@ export const key = (code: string) => `<kbd data-k="${code}">${keyName(code)}</kb
 /** Хрестовина W / A S D. */
 export const wasd = () => `<span class="keys">${key('KeyW')}${key('KeyA')}${key('KeyS')}${key('KeyD')}</span>`;
 /** Стрілки світять ті самі клавіші, що й WASD. */
-const KEY_ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD', KeyF: 'KeyE' };
+export const KEY_ALIAS: Record<string, string> = { ArrowUp: 'KeyW', ArrowLeft: 'KeyA', ArrowDown: 'KeyS', ArrowRight: 'KeyD', KeyF: 'KeyE' };
 
 interface Runtime {
   /** Скільки секунд показано (для shop — лише біля кошика). */

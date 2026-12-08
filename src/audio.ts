@@ -9,7 +9,7 @@ const TOW_VOL = 0.58;
 const TOW_CUTOFF = 900;
 const SWIM_VOL = 0.07;
 
-export type Sfx = 'pickup' | 'deliver' | 'coin' | 'buy' | 'deny' | 'click' | 'sting' | 'rescue' | 'discover' | 'faint' | 'suck' | 'bloom' | 'step';
+export type Sfx = 'pickup' | 'deliver' | 'coin' | 'buy' | 'deny' | 'click' | 'sting' | 'rescue' | 'discover' | 'faint' | 'suck' | 'bloom' | 'step' | 'heart';
 
 /** Записані звуки (CC0: Kenney, OpenGameArt; підготовлено scripts/prep_sfx.py). Поки файл не декодовано — грає синтез. */
 const SFX_URL = import.meta.glob<string>('./assets/sfx/*.mp3', { query: '?url', import: 'default', eager: true });
@@ -38,6 +38,8 @@ interface ToneOpts {
   vol?: number;
   to?: number;
   delay?: number;
+  /** Наростання гучності, с (за замовчуванням 6 мс — чіткий удар). */
+  attack?: number;
 }
 
 class Audio {
@@ -311,6 +313,14 @@ class Audio {
       case 'faint':
         this.tone(440, 1.1, { vol: 0.1, to: 110 });
         break;
+      case 'heart':
+        // Серцебиття «тук-тук», коли кисню лишилось лише на дорогу: м'які тихі удари з плавним наростанням, без шуму;
+        // тиха октава вище — щоб було чутно й у динаміку телефона
+        this.tone(95, 0.3, { vol: 0.13, to: 62, attack: 0.045 });
+        this.tone(190, 0.24, { vol: 0.035, to: 124, attack: 0.045 });
+        this.tone(85, 0.28, { vol: 0.09, to: 56, attack: 0.05, delay: 0.24 });
+        this.tone(170, 0.22, { vol: 0.025, to: 112, attack: 0.05, delay: 0.24 });
+        break;
     }
   }
 
@@ -323,7 +333,7 @@ class Audio {
     osc.frequency.setValueAtTime(freq, t0);
     if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t0 + dur);
     g.gain.setValueAtTime(0, t0);
-    g.gain.linearRampToValueAtTime(o.vol ?? 0.1, t0 + 0.006);
+    g.gain.linearRampToValueAtTime(o.vol ?? 0.1, t0 + (o.attack ?? 0.006));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     osc.connect(g).connect(this.sfxBus!);
     osc.start(t0);

@@ -87,6 +87,8 @@ export interface SaveData {
   tutorial: number;
   /** Виконані кроки туторіалу й показані поради (src/tutorial.ts). */
   tips: string[];
+  /** Скільки разів непритомнів з уловом (перший раз улов лишається — урок, див. main.ts). */
+  faints: number;
   regions: Partial<Record<RegionId, RegionSave>>;
 }
 
@@ -124,6 +126,7 @@ export function defaultSave(): SaveData {
     time: 0,
     tutorial: 0,
     tips: [],
+    faints: 0,
     regions: { bay: defaultRegionSave('bay') },
   };
 }

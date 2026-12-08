@@ -27,7 +27,7 @@ export interface TutorCtx {
   bought: () => number;
   atBase: () => boolean;
   tab: () => ShopTab;
-  /** Ціна автосітки, поки її ще немає; null — уже куплена. */
+  /** Ціна першого розширення автосітки; null — уже розширена. */
   autonet: () => number | null;
   cleanersBack: () => boolean;
   cleaners: () => number;
@@ -57,7 +57,7 @@ export function tutorialSteps(c: TutorCtx): Step[] {
   let deliveries0 = 0;
   const steps: Step[] = [
     {
-      // Плавання й збирання разом: досить підібрати одне — перше покращення коштує 1 монету
+      // Плавання й збирання: автосітка є з першого пірнання — досить підплисти, сміття збереться саме
       id: 'grab',
       core: true,
       min: 1.5,
@@ -65,8 +65,8 @@ export function tutorialSteps(c: TutorCtx): Step[] {
       arrow: () => 'trash',
       view: () => ({
         icon: c.touch ? ICON.joystick : wasd(),
-        text: T.grab,
-        sub: c.touch ? T.grabMoveTouch : fmt(T.grabMove, { keys: ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(keyName).join('') }),
+        text: T.swimTo,
+        sub: c.touch ? T.moveTouch : fmt(T.moveKeys, { keys: ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(keyName).join('') }),
         focus: c.touch ? '.joy-base.home' : null,
       }),
     },

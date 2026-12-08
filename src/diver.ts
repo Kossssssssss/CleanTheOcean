@@ -11,6 +11,14 @@ export const BODY = { r: 0.6, below: 0.45, above: 0.3 };
 const ROCK_CLEAR = BODY.below + 0.35;
 
 const UP = new THREE.Vector3(0, 1, 0);
+/** Водолаз позначає свої пікселі в стенсилі: стрілка-компас (main.ts) малюється лише поза ним і не перекриває його. */
+export const DIVER_STENCIL = 1;
+const markStencil = <M extends THREE.Material>(m: M): M => {
+  m.stencilWrite = true;
+  m.stencilRef = DIVER_STENCIL;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+  return m;
+};
 const tmpN = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 
@@ -40,6 +48,8 @@ const BAGS = [
   { model: 'bag_3', bottom: -0.68, top: -0.12, r: 0.26 },
 ];
 const BAG_TIER_LEVELS = 3;
+/** Сумку збільшено, щоб її було видно з камери (разом із нею росте й купка сміття всередині). */
+const BAG_SIZE = 1.35;
 
 interface Limb {
   upper: THREE.Group;
@@ -57,6 +67,8 @@ export class Diver {
   private readonly legs: Limb[] = [];
   private readonly bag = new THREE.Group();
   private readonly bagMesh: THREE.Mesh;
+  /** Свій матеріал у сумки: коли мішок повний, вона світиться жовтим. */
+  private readonly bagMat: THREE.MeshLambertMaterial;
   private readonly fill: THREE.Mesh;
   private readonly ring = new GroundRing(64, 0x7ff0ff, 0.35);
   private readonly shadow: THREE.Mesh;
@@ -71,6 +83,8 @@ export class Diver {
   private bagFill = 0;
   private fillShown = 0;
   private bagPop = 0;
+  /** Підстрибує, коли в мішок падає новий предмет. */
+  private bagBump = 0;
   private bagTrail = 0;
   private bagRoll = 0;
   /** Згладжена швидкість повороту, рад/с: від неї нахил у віраж і вигин тіла. */
@@ -82,7 +96,7 @@ export class Diver {
 
   constructor(scene: THREE.Scene) {
     // Модель з Blender лежить уздовж +z (пливе «обличчям уперед»); руки, ноги й ласти — окремо, з початком у суглобі
-    const mat = modelMaterial();
+    const mat = markStencil(modelMaterial());
     const part = (name: string, parent: THREE.Object3D, x: number, y: number, z: number) => {
       const g = new THREE.Group();
       g.position.set(x, y, z);
@@ -101,7 +115,8 @@ export class Diver {
     }
 
     // Сумка на правому стегні, всередині видно купку зібраного сміття
-    this.bagMesh = new THREE.Mesh(model(BAGS[0].model), mat);
+    this.bagMat = markStencil(modelMaterial());
+    this.bagMesh = new THREE.Mesh(model(BAGS[0].model), this.bagMat);
     this.fill = new THREE.Mesh(model('bag_fill'), mat);
     this.fill.visible = false;
     this.bag.position.set(0.27, -0.1, -0.2);
@@ -190,7 +205,16 @@ export class Diver {
       this.bagLevel = level;
       this.bagTier = tier;
     }
-    this.bagFill = clamp(fill, 0, 1);
+    const f = clamp(fill, 0, 1);
+    if (f > this.bagFill + 1e-3) this.bagBump = 1;
+    this.bagFill = f;
+  }
+
+  /** Куди летить підібране сміття: всередину сумки на поясі. */
+  bagPos(out: THREE.Vector3): THREE.Vector3 {
+    const tier = BAGS[this.bagTier];
+    this.bag.updateWorldMatrix(true, false);
+    return this.bag.localToWorld(out.set(0, (tier.bottom + tier.top) / 2, 0));
   }
 
   /**
@@ -319,8 +343,13 @@ export class Diver {
     // Сумка: росте з рівнем, на швидкості волочиться позаду, на поворотах відхиляється
     const tier = BAGS[this.bagTier];
     this.bagPop = Math.max(0, this.bagPop - dt * 2.5);
-    const grow = 1 + 0.1 * (Math.max(0, this.bagLevel) - this.bagTier * BAG_TIER_LEVELS);
-    this.bag.scale.setScalar(grow * (1 + 0.3 * Math.sin(this.bagPop * Math.PI)));
+    this.bagBump = Math.max(0, this.bagBump - dt * 4);
+    // Сумка помітна: більша, ніж була, роздувається з уловом і підстрибує на кожен предмет
+    const grow = BAG_SIZE * (1 + 0.1 * (Math.max(0, this.bagLevel) - this.bagTier * BAG_TIER_LEVELS)) * (1 + 0.22 * this.fillShown);
+    this.bag.scale.setScalar(grow * (1 + 0.3 * Math.sin(this.bagPop * Math.PI) + 0.18 * Math.sin(this.bagBump * Math.PI)));
+    // Повна — світиться жовтим і пульсує: видно одразу, що пора до кошика
+    const full = this.bagFill >= 0.999;
+    this.bagMat.emissive.setRGB(1, 0.72, 0.15).multiplyScalar(full ? 0.35 + 0.25 * Math.sin(this.t * 7) : 0);
     this.bagTrail += (Math.min(1, sp / 6) * 0.85 - this.bagTrail) * (1 - Math.exp(-dt * 2.5));
     this.bagRoll += (clamp((-turn / Math.max(dt, 1e-3)) * 0.12, -0.4, 0.4) - this.bagRoll) * (1 - Math.exp(-dt * 3));
     this.bag.rotation.x = this.bagTrail + Math.sin(this.t * 1.7) * 0.06;

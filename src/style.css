@@ -125,6 +125,31 @@ canvas {
 .o2-head.on {
   opacity: 1;
 }
+/* «Клацни або натисни E» над сміттям, на яке довго наведено курсор */
+.grab-hint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(6, 32, 46, 0.78);
+  border: 1.5px solid rgba(143, 245, 168, 0.85);
+  color: #fff;
+  font-weight: 800;
+  font-size: 15px;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 12, 24, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+  will-change: transform;
+}
+.grab-hint.on {
+  opacity: 1;
+}
+.grab-hint kbd {
+  margin: -2px 1px 0;
+}
 /* «+N» над кошиком при здачі й монетки, що летять у лічильник */
 .pop {
   position: absolute;
@@ -193,17 +218,147 @@ canvas {
 .lift.full {
   color: #ffd166;
 }
+/* Мішок повний — лічильник блимає, щоб це було видно одразу */
+.cargo.full {
+  animation: pulse 0.45s infinite alternate;
+}
+/* Над головою водолаза, коли мішок повний: іконка мішка поруч із киснем */
+.o2-head .bag-full {
+  display: none;
+  color: #ffd166;
+  font-size: 20px;
+  animation: pulse 0.45s infinite alternate;
+}
+.o2-head.full .bag-full {
+  display: inline-block;
+}
 .lamp.low {
   color: #ff9a76;
   animation: pulse 0.5s infinite alternate;
 }
-/* Під смугою кисню з повітрям 10px, текст на одній лінії з її лівим краєм */
+/* Під смугою кисню з повітрям 10px, текст на одній лінії з її лівим краєм. Клік — журнал з усіма зонами й морями */
 .zone {
   position: absolute;
   top: 54px;
   left: 14px;
   font-size: 14px;
   font-weight: 600;
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* Позначки 25 / 50 / 75% на смужці чистоти */
+.zone-bar {
+  position: relative;
+}
+.zone-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent calc(25% - 1px), rgba(255, 255, 255, 0.55) calc(25% - 1px) calc(25% + 1px), transparent calc(25% + 1px) calc(50% - 1px), rgba(255, 255, 255, 0.55) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px) calc(75% - 1px), rgba(255, 255, 255, 0.55) calc(75% - 1px) calc(75% + 1px), transparent calc(75% + 1px));
+}
+/* Нагороди під позначками: монети, якір. Отримане — тьмяне */
+.zone-marks {
+  position: relative;
+  width: 150px;
+  height: 16px;
+  margin-top: -2px;
+}
+.zone-marks .gi {
+  position: absolute;
+  top: 0;
+  font-size: 13px;
+  margin-left: -0.6em;
+  color: #ffd166;
+  filter: drop-shadow(0 0 1px rgba(0, 18, 30, 0.9)) drop-shadow(0 1px 2px rgba(0, 18, 30, 0.7));
+}
+.zone-marks .gi-anchor {
+  color: #7ff0ff;
+}
+.zone-marks .gi-map {
+  color: #8ff5a8;
+}
+.zone-marks .gi.got {
+  opacity: 0.35;
+}
+/* Великий напис посередині: вступ, «повертайся — кисню обмаль», урок після непритомності, кінець туторіалу */
+.banner {
+  position: absolute;
+  top: 36%;
+  left: 50%;
+  max-width: min(640px, 92%);
+  padding: 12px 28px 14px;
+  border-radius: 20px;
+  border: 1px solid rgba(160, 235, 255, 0.35);
+  background: linear-gradient(180deg, rgba(12, 52, 76, 0.86), rgba(4, 26, 42, 0.86));
+  box-shadow: 0 12px 36px rgba(0, 12, 24, 0.4);
+  text-align: center;
+  text-shadow: var(--ts-soft);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.85);
+  transition: opacity 0.35s, transform 0.45s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.banner.on {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+.banner-title {
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1.15;
+}
+.banner-sub {
+  margin-top: 4px;
+  font-size: 17px;
+  font-weight: 700;
+  color: rgba(225, 245, 255, 0.85);
+}
+.banner.warn {
+  border-color: rgba(255, 150, 130, 0.7);
+  background: linear-gradient(180deg, rgba(150, 46, 46, 0.9), rgba(90, 20, 26, 0.9));
+}
+.banner.warn.on {
+  animation: banner-beat 0.9s infinite;
+}
+@keyframes banner-beat {
+  0%,
+  100% {
+    transform: translate(-50%, -50%);
+  }
+  12% {
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  24% {
+    transform: translate(-50%, -50%);
+  }
+  36% {
+    transform: translate(-50%, -50%) scale(1.03);
+  }
+}
+.banner.party {
+  border-color: rgba(255, 209, 102, 0.75);
+  background: linear-gradient(180deg, rgba(24, 110, 78, 0.9), rgba(10, 64, 46, 0.9));
+}
+.banner.party .banner-title {
+  color: #ffe27a;
+}
+.short .banner {
+  padding: 8px 18px 10px;
+}
+.short .banner-title {
+  font-size: 21px;
+}
+.short .banner-sub {
+  font-size: 14px;
+}
+.confetti {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 8px;
+  height: 12px;
+  margin: -6px 0 0 -4px;
+  border-radius: 2px;
+  will-change: transform;
 }
 .fade {
   position: absolute;
@@ -364,6 +519,49 @@ button.icon {
   width: max-content;
   max-width: 92%;
 }
+/* Мішок повний: помітний жовтий напис, висить, доки не здаси улов, і м'яко блимає (світлішає й розходиться світлом).
+   Без тіні під текстом (у .hud вона темна — на жовтому розмиває літери) і без масштабу (текст під час анімації милиться) */
+.bag-alert {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 9px;
+  border-radius: 999px;
+  border: 2px solid #fff6d6;
+  background: #ffcf5c;
+  color: #241500;
+  font-weight: 800;
+  font-size: 21px;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow: none;
+  animation: bag-alert 1s ease-in-out infinite;
+}
+.bag-alert.on {
+  display: flex;
+}
+.bag-alert .gi {
+  font-size: 24px;
+  filter: none;
+}
+@keyframes bag-alert {
+  0%,
+  100% {
+    background-color: #ffcf5c;
+    box-shadow: 0 4px 14px rgba(0, 12, 24, 0.45), 0 0 0 0 rgba(255, 214, 110, 0.85);
+  }
+  50% {
+    background-color: #ffe9a8;
+    box-shadow: 0 4px 14px rgba(0, 12, 24, 0.45), 0 0 0 12px rgba(255, 214, 110, 0);
+  }
+}
+.short .bag-alert {
+  padding: 6px 14px 7px;
+  font-size: 17px;
+}
+.short .bag-alert .gi {
+  font-size: 20px;
+}
 .toasts {
   display: flex;
   flex-direction: column;
@@ -462,6 +660,75 @@ button.icon {
 .tow.active {
   opacity: 1;
   box-shadow: 0 0 18px #7ff0ff;
+}
+/* ---------- радар справа вгорі під кнопками (src/radar.ts) ---------- */
+.radar {
+  position: absolute;
+  inset: auto; /* у canvas глобально inset: 0 */
+  top: 66px;
+  right: 14px;
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  border: 2px solid rgba(160, 235, 255, 0.45);
+  box-shadow: 0 2px 10px rgba(0, 12, 24, 0.35);
+}
+:where(.narrow, .short) .radar {
+  top: 56px;
+  width: 92px;
+  height: 92px;
+}
+
+/* Панель клавіш справа внизу — дельфін над нею */
+.hud.kh .tow {
+  bottom: 190px;
+}
+
+/* ---------- ПК: клавіші керування справа внизу (src/hud.ts setKeyHelp) ---------- */
+.keyhelp {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 220px;
+  padding: 8px 12px 8px 8px;
+  border-radius: 12px;
+  border: var(--glass-border);
+  background: var(--glass-bg);
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: var(--ts-soft);
+  pointer-events: none;
+  opacity: 0.88;
+}
+.keyhelp.on {
+  display: flex;
+}
+.kh-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(255, 255, 255, 0.78);
+  transition: color 0.1s;
+}
+.kh-row.on {
+  color: #7ff0ff;
+}
+.kh-k {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  width: 67px;
+}
+.keyhelp kbd.wide {
+  width: 100%;
+}
+.keyhelp kbd .ic {
+  width: 15px;
+  height: 15px;
 }
 
 /* ---------- магазин ---------- */
@@ -823,6 +1090,35 @@ button.icon {
 }
 .lz .bar {
   flex: 1;
+}
+/* Моря в журналі: відкриті — з чистотою, закриті — замочок і умова */
+.log-seas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 13px;
+}
+.ls small {
+  color: var(--txt-dim);
+}
+.ls.here {
+  background: rgba(127, 240, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(127, 240, 255, 0.45);
+}
+.ls.locked {
+  opacity: 0.7;
+}
+.ls.locked .gi {
+  color: #ffd166;
 }
 .log-grid {
   display: grid;
