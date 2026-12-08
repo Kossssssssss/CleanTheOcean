@@ -1048,7 +1048,7 @@ function start(): void {
   S.tips = [...coach.done];
   if (fresh) S.tutorial = 1;
   // Перший запуск: гра йде одразу, без паузи й кнопки — лише короткий напис, навіщо збирати сміття (туторіал — після нього)
-  if (fresh) hud.banner(L.introBanner, L.introBannerSub, '', 3.4);
+  if (fresh) hud.banner(L.introBanner, L.introBannerSub, '', 2);
   if (firstVisit) {
     const T = L.tut;
     coach.tip(ICON.waves, fmt(T.welcome, { region: L.regions[REGION.id] }), 4.5, fmt(T.welcomeSub, { mul: REGION.valueMul }));
@@ -1655,9 +1655,10 @@ function start(): void {
       const color = goTo ? 0xffd166 : mk === hovered && inReach(mk) ? 0x8ff5a8 : 0x7ff0ff;
       markerMat.color.set(color);
       markerGlow.position.copy(marker.position);
-      markerGlow.scale.setScalar(size * 2.4 * (1 + Math.sin(T * 3) * 0.15));
+      markerGlow.scale.setScalar(size * 1.9 * (1 + Math.sin(T * 3) * 0.08));
       markerGlowMat.color.set(color);
-      markerGlowMat.opacity = 0.55 + Math.sin(T * 3) * 0.2;
+      // Ледь помітне: яскраве додавальне світіння засліплює й ховає саме сміття
+      markerGlowMat.opacity = 0.2 + Math.sin(T * 3) * 0.06;
     }
     hud.update(dt);
     // Поки великий напис на екрані — туторіал чекає (не перекривають одне одного)

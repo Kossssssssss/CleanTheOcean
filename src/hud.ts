@@ -237,7 +237,7 @@ export class Hud {
     el.className = `banner ${kind} on`;
   }
 
-  /** Мішок повний: великий жовтий напис угорі, пульсує й висить, доки мішок не звільниться (null — сховати). */
+  /** Мішок повний: темна плашка з жовтою рамкою угорі, рамка м'яко світиться, напис висить, доки мішок не звільниться (null — сховати). */
   setBagFull(text: string | null): void {
     const el = this.el['bag-alert'];
     el.classList.toggle('on', text !== null);

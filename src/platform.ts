@@ -46,6 +46,9 @@ const INIT_TIMEOUT = 10_000;
 const AD_START_TIMEOUT = 8_000;
 
 let sdk: CrazySDK | null = null;
+/** Остання happytime() і мінімальна перерва між ними, мс (SDK пропускає частіші). */
+let lastHappy = -1e9;
+const HAPPY_GAP = 1_100;
 /** Збереження в data-модулі SDK: лише якщо SDK готовий одразу на старті, інакше вся сесія — у localStorage. */
 let useData = false;
 /** Гра йде (за станом гри) / іде завантаження / що востаннє повідомили SDK. */
@@ -204,7 +207,12 @@ export const platform = {
     syncGameplay();
   },
 
+  /** Радісна мить для CrazyGames. Кілька за раз (останню зону очищено й усе море — в одному кадрі) — одна:
+   *  частіше ніж раз на секунду SDK їх відкидає з помилкою в консолі. */
   happytime(): void {
+    const now = performance.now();
+    if (now - lastHappy < HAPPY_GAP) return;
+    lastHappy = now;
     sdk?.game.happytime();
   },
 
